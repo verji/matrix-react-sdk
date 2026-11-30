@@ -43,7 +43,7 @@ jest.mock("../../../../../src/stores/spaces/SpaceStore", () => {
 });
 
 describe("The space panel shows the selected space (VERJI)", () => {
-    // Root > Sub > Leaf, Root > Sibling > SiblingSub, and Other > OtherSub
+    // Root > Sub > Leaf, Root > Sibling > SiblingSub, and Other > OtherSub; tests add more below
     const root = "!root:server";
     const sub = "!sub:server";
     const leaf = "!leaf:server";
@@ -51,6 +51,10 @@ describe("The space panel shows the selected space (VERJI)", () => {
     const siblingSub = "!sibling-sub:server";
     const other = "!other:server";
     const otherSub = "!other-sub:server";
+    const deep = "!deep:server";
+    const invitedSub = "!invited-sub:server";
+    const loopB = "!loop-b:server";
+    const loopC = "!loop-c:server";
     const names: Record<string, string> = {
         [root]: "Root",
         [sub]: "Sub",
@@ -59,13 +63,12 @@ describe("The space panel shows the selected space (VERJI)", () => {
         [siblingSub]: "SiblingSub",
         [other]: "Other",
         [otherSub]: "OtherSub",
+        [deep]: "Deep",
+        [invitedSub]: "InvitedSub",
+        [loopB]: "LoopB",
+        [loopC]: "LoopC",
     };
-    const childrenOf: Record<string, string[]> = {
-        [root]: [sub, sibling],
-        [sub]: [leaf],
-        [sibling]: [siblingSub],
-        [other]: [otherSub],
-    };
+    let childrenOf: Record<string, string[]> = {};
 
     let client: MatrixClient;
     let spaces: Record<string, Room>;
@@ -107,6 +110,8 @@ describe("The space panel shows the selected space (VERJI)", () => {
     const expanded = (spaceId: string): boolean => item(spaceId)?.getAttribute("aria-expanded") === "true";
     const collapse = (spaceId: string, parents?: Set<string>): void =>
         SpaceTreeLevelLayoutStore.instance.setSpaceCollapsedState(spaceId, parents, true);
+    const storeExpanded = (spaceId: string, parents?: Set<string>): void =>
+        SpaceTreeLevelLayoutStore.instance.setSpaceCollapsedState(spaceId, parents, false);
     // a click on the space's own collapse / expand toggle
     const toggle = (spaceId: string): void => {
         fireEvent.click(item(spaceId)!.querySelector(":scope > .mx_SpaceButton > .mx_SpaceButton_toggleCollapse")!);
@@ -115,6 +120,7 @@ describe("The space panel shows the selected space (VERJI)", () => {
     beforeEach(() => {
         client = stubClient();
         DMRoomMap.makeShared(client);
+        childrenOf = { [root]: [sub, sibling], [sub]: [leaf], [sibling]: [siblingSub], [other]: [otherSub] };
         spaces = Object.fromEntries(Object.keys(names).map((id) => [id, mkStubRoom(id, names[id], client)]));
         mocked(SpaceStore.instance.getChildSpaces).mockImplementation((id: string) =>
             (childrenOf[id] ?? []).map((childId) => spaces[childId]),
@@ -220,14 +226,87 @@ describe("The space panel shows the selected space (VERJI)", () => {
 
     it("does not count the selected space as above itself where spaces list each other", () => {
         childrenOf[leaf] = [root];
-        try {
+        const { rerender } = render(panel([MetaSpace.Home]));
+
+        rerender(panel([root]));
+
+        expect(expanded(root)).toBe(false);
+    });
+
+    it("reveals the selected space when a space on the way is on screen and collapsed", () => {
+        storeExpanded(root);
+        const { rerender } = render(panel([MetaSpace.Home]));
+        expect(expanded(sub)).toBe(false);
+
+        rerender(panel([leaf]));
+
+        expect(expanded(sub)).toBe(true);
+        expect(item(leaf)?.getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("reveals a selected space three levels down", () => {
+        childrenOf[leaf] = [deep];
+        collapse(leaf, new Set([root, sub]));
+        const { rerender } = render(panel([MetaSpace.Home]));
+
+        rerender(panel([deep]));
+
+        expect(expanded(root)).toBe(true);
+        expect(expanded(sub)).toBe(true);
+        expect(expanded(leaf)).toBe(true);
+        expect(item(deep)?.getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("shows the selected space when a root space opens already expanded, with a collapsed space on the way", () => {
+        storeExpanded(root);
+
+        render(panel([leaf]));
+
+        expect(item(leaf)?.getAttribute("aria-selected")).toBe("true");
+        // and the stored state matches what is shown: reopening the root keeps Sub expanded
+        toggle(root);
+        toggle(root);
+        expect(expanded(sub)).toBe(true);
+    });
+
+    it("does not expand a space for a selected sub-space the panel shows elsewhere, such as an invited one", () => {
+        // the store counts Root as above the invited sub-space, but the panel shows that space at the top
+        mocked(SpaceStore.instance.getKnownParents).mockImplementation((id: string, includeAncestors?: boolean) =>
+            id === invitedSub ? new Set([root]) : knownParents(id, includeAncestors),
+        );
+        const { rerender } = render(panel([MetaSpace.Home]));
+
+        rerender(panel([invitedSub]));
+
+        expect(expanded(root)).toBe(false);
+    });
+
+    describe("where spaces list each other", () => {
+        it("leaves a space collapsed that lists its parent back and does not lead to the selected space", () => {
+            // Sub lists LoopB, and LoopB lists Sub back besides LoopC
+            childrenOf[sub] = [loopB, leaf];
+            childrenOf[loopB] = [sub, loopC];
+            collapse(loopB, new Set([root, sub]));
             const { rerender } = render(panel([MetaSpace.Home]));
 
-            rerender(panel([root]));
+            rerender(panel([leaf]));
 
-            expect(expanded(root)).toBe(false);
-        } finally {
-            delete childrenOf[leaf];
-        }
+            expect(expanded(sub)).toBe(true);
+            expect(expanded(loopB)).toBe(false);
+        });
+
+        it("leaves a space below the selected one collapsed that lists the selected one back", () => {
+            childrenOf[leaf] = [sub, deep];
+            storeExpanded(root);
+            storeExpanded(sub, new Set([root]));
+            collapse(leaf, new Set([root, sub]));
+            const { rerender } = render(panel([MetaSpace.Home]));
+            expect(expanded(leaf)).toBe(false);
+
+            rerender(panel([sub]));
+
+            expect(item(sub)?.getAttribute("aria-selected")).toBe("true");
+            expect(expanded(leaf)).toBe(false);
+        });
     });
 });
