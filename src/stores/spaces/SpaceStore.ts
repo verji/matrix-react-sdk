@@ -227,12 +227,14 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
         }
 
         // VERJI: a space lists only the rooms directly in it, so a room further down opens in the space it sits in.
-        // A DM stays in this space, where verji-roomsublist-module lists it.
+        // A DM stays in this space, where verji-roomsublist-module lists it - also one the module registered for the
+        // space's badge that is missing from m.direct.
         if (
             roomId &&
             !isMetaSpace(space) &&
             !this.isRoomInSpace(space, roomId, false) &&
-            !DMRoomMap.shared().getUserIdForRoomId(roomId)
+            !DMRoomMap.shared().getUserIdForRoomId(roomId) &&
+            !this.verjiDmRoomsBySpace.get(space)?.some((room) => room.roomId === roomId)
         ) {
             this.switchToRelatedSpace(roomId);
         }
@@ -947,6 +949,16 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
         }
     };
 
+    // VERJI: the spaces whose own room list shows the room, sorted by id: those that list it as a child
+    // (m.space.child) and those the room names as its parent (m.space.parent), as the room list counts both.
+    private getSpacesListingRoom(roomId: string): string[] {
+        const candidates = new Set([...this.getKnownParents(roomId), ...this.getParents(roomId).map((s) => s.roomId)]);
+        return sortBy(
+            [...candidates].filter((spaceId) => this.getSpaceFilteredRoomIds(spaceId, false).has(roomId)),
+            (spaceId) => spaceId,
+        );
+    }
+
     private switchToRelatedSpace = (roomId: string): void => {
         if (this.suggestedRooms.find((r) => r.room_id === roomId)) return;
 
@@ -957,7 +969,7 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
         // counts only if the user is in it and may add rooms to it, so there often is none. A root space, the next
         // step, would not list a room that sits further down.
         if (!parent) {
-            const directParents = sortBy([...this.getKnownParents(roomId)], (spaceId) => spaceId);
+            const directParents = this.getSpacesListingRoom(roomId);
             parent =
                 directParents.find((spaceId) => this.getKnownParents(spaceId, true).has(this.activeSpace)) ??
                 directParents[0];
@@ -1275,7 +1287,21 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
                 // Don't auto-switch rooms when reacting to a context-switch or for new rooms being created
                 // as this is not helpful and can create loops of rooms/space switching
                 const isSpace = payload.justCreatedOpts?.roomType === RoomType.Space;
-                if (payload.context_switch || (payload.justCreatedOpts && !isSpace)) break;
+                if (payload.context_switch) break;
+                if (payload.justCreatedOpts && !isSpace) {
+                    // VERJI: a room created in a space below the selected one (e.g. from that space's menu in the
+                    // space panel) opens that space, the only one that lists it. A room in no space yet still does
+                    // not switch, as upstream intends.
+                    const createdId = payload.room_id;
+                    if (
+                        createdId &&
+                        !this.isRoomInSpace(this.activeSpace, createdId, false) &&
+                        this.getSpacesListingRoom(createdId).length
+                    ) {
+                        this.switchToRelatedSpace(createdId);
+                    }
+                    break;
+                }
                 let roomId = payload.room_id;
 
                 if (payload.room_alias && !roomId) {

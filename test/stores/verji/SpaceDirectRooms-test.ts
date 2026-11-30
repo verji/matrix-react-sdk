@@ -18,7 +18,8 @@ limitations under the License.
 // These tests use the real SpaceStore and SpaceFilterCondition on a three-level tree: Root > Sub > Leaf.
 
 import { mocked } from "jest-mock";
-import { EventType, Room, RoomStateEvent } from "matrix-js-sdk/src/matrix";
+import { ClientEvent, EventType, MatrixEvent, Room, RoomStateEvent } from "matrix-js-sdk/src/matrix";
+import { KnownMembership } from "matrix-js-sdk/src/types";
 
 import SpaceStore from "../../../src/stores/spaces/SpaceStore";
 import { MetaSpace } from "../../../src/stores/spaces";
@@ -30,9 +31,11 @@ import { mkEvent, stubClient } from "../../test-utils";
 import DMRoomMap from "../../../src/utils/DMRoomMap";
 import SettingsStore from "../../../src/settings/SettingsStore";
 import { SettingLevel } from "../../../src/settings/SettingLevel";
+import { UIFeature } from "../../../src/settings/UIFeature";
 import { MatrixClientPeg } from "../../../src/MatrixClientPeg";
 import defaultDispatcher from "../../../src/dispatcher/dispatcher";
 import { Action } from "../../../src/dispatcher/actions";
+import { SdkContextClass } from "../../../src/contexts/SDKContext";
 
 jest.useFakeTimers();
 
@@ -78,9 +81,9 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
     };
 
     // Sets the space's m.space.child events - `children` present, `removed` removed (an event without `via`, as
-    // Matrix removes a child) - and delivers the last one as sync would
-    const setChildren = (spaceId: string, children: string[], removed: string[] = []): void => {
-        const mkChildEvent = (id: string, content: object): ReturnType<typeof mkEvent> =>
+    // Matrix removes a child) - without delivering them, and returns the last one
+    const mockChildren = (spaceId: string, children: string[], removed: string[] = []): MatrixEvent => {
+        const mkChildEvent = (id: string, content: object): MatrixEvent =>
             mkEvent({
                 event: true,
                 type: EventType.SpaceChild,
@@ -96,7 +99,30 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
         ];
         const space = client.getRoom(spaceId)!;
         mocked(space.currentState).getStateEvents.mockImplementation(testUtils.mockStateEventImplementation(events));
-        client.emit(RoomStateEvent.Events, events[events.length - 1], space.currentState, null);
+        return events[events.length - 1];
+    };
+    // ... and delivers the last one as sync would
+    const deliver = (spaceId: string, event: MatrixEvent): void => {
+        client.emit(RoomStateEvent.Events, event, client.getRoom(spaceId)!.currentState, null);
+    };
+    const setChildren = (spaceId: string, children: string[], removed: string[] = []): void =>
+        deliver(spaceId, mockChildren(spaceId, children, removed));
+
+    // Gives a room an m.space.parent event naming the space
+    const setParent = (roomId: string, spaceId: string, canonical: boolean): void => {
+        mocked(client.getRoom(roomId)!.currentState).getStateEvents.mockImplementation(
+            testUtils.mockStateEventImplementation([
+                mkEvent({
+                    event: true,
+                    type: EventType.SpaceParent,
+                    room: roomId,
+                    user: client.getUserId()!,
+                    skey: spaceId,
+                    content: canonical ? { via: [], canonical: true } : { via: [] },
+                    ts: Date.now(),
+                }),
+            ]),
+        );
     };
 
     const filterFor = (space: string): SpaceFilterCondition => {
@@ -159,15 +185,31 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
             await buildTree();
             await run();
             const rootList = filterFor(root);
+            // added below first, so the rooms under Root as a whole never change: only its own rooms do
+            setChildren(sub, [subRoom, leaf, rootRoom]);
+            jest.runOnlyPendingTimers();
             const emitSpy = jest.spyOn(rootList, "emit");
 
             setChildren(root, [sub], [rootRoom]);
-            setChildren(sub, [subRoom, leaf, rootRoom]);
             jest.runOnlyPendingTimers();
 
             expect(emitSpy).toHaveBeenCalledWith(FILTER_CHANGED);
             expect(visible(rootList, rootRoom)).toBe(false);
             expect(visible(filterFor(sub), rootRoom)).toBe(true);
+        });
+
+        it("updates when a room is moved into a space below it in one sync", async () => {
+            await buildTree();
+            await run();
+            const rootList = filterFor(root);
+            const emitSpy = jest.spyOn(rootList, "emit");
+
+            mockChildren(root, [sub], [rootRoom]);
+            deliver(sub, mockChildren(sub, [subRoom, leaf, rootRoom]));
+            jest.runOnlyPendingTimers();
+
+            expect(emitSpy).toHaveBeenCalledWith(FILTER_CHANGED);
+            expect(visible(rootList, rootRoom)).toBe(false);
         });
 
         it("leaves the badges of a space counting the rooms below it", async () => {
@@ -217,6 +259,98 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
             store.setActiveSpace(otherRoot, false);
             viewRoom(shared);
             expect(store.activeSpace).toBe(otherSub);
+        });
+
+        it("switches to the space of a room linked to it only by the room's own m.space.parent", async () => {
+            const linked = "!linked:server";
+            await buildTree();
+            mkRoom(linked);
+            setParent(linked, leaf, false);
+            await run();
+            store.setActiveSpace(root, false);
+
+            viewRoom(linked);
+
+            expect(store.activeSpace).toBe(leaf);
+            expect(visible(filterFor(leaf), linked)).toBe(true);
+        });
+
+        it("never switches to a space the user has left, though the room still names it as its parent", async () => {
+            // the left space's id sorts before Leaf's, so only the check that a space lists the room rules it out
+            const leftSpace = "!a-left-space:server";
+            await buildTree();
+            mkSpace(leftSpace);
+            mocked(client.getRoom(leftSpace)!.getMyMembership).mockReturnValue(KnownMembership.Leave);
+            setParent(leafRoom, leftSpace, false);
+            await run();
+            store.setActiveSpace(MetaSpace.Home, false);
+
+            viewRoom(leafRoom);
+
+            expect(store.activeSpace).toBe(leaf);
+        });
+
+        describe("just created", () => {
+            let viewedSpy: jest.SpyInstance;
+            beforeEach(() => {
+                // no room is open until the new one is (the room view store is shared between tests)
+                viewedSpy = jest.spyOn(SdkContextClass.instance.roomViewStore, "getRoomId").mockReturnValue(null);
+            });
+            afterEach(() => {
+                viewedSpy.mockRestore();
+            });
+
+            // the room arrives from sync, then is opened as a new room
+            const create = (roomId: string, parent?: string): void => {
+                const room = mkRoom(roomId);
+                if (parent) setParent(roomId, parent, true);
+                client.emit(ClientEvent.Room, room);
+                jest.runOnlyPendingTimers();
+                viewedSpy.mockReturnValue(roomId);
+                defaultDispatcher.dispatch({ action: Action.ViewRoom, room_id: roomId, justCreatedOpts: {} }, true);
+            };
+
+            it("opens a room created in a space below the selected one in that space", async () => {
+                // createRoom puts a canonical m.space.parent in the room's initial state, then adds it to the space
+                const created = "!created:server";
+                await buildTree();
+                await run();
+                store.setActiveSpace(root, false);
+
+                create(created, leaf);
+                // when it is opened, before the space's m.space.child for it comes down sync
+                expect(store.activeSpace).toBe(leaf);
+
+                deliver(leaf, mockChildren(leaf, [leafRoom, created]));
+                jest.runOnlyPendingTimers();
+                expect(store.activeSpace).toBe(leaf);
+                expect(visible(filterFor(leaf), created)).toBe(true);
+            });
+
+            it("keeps the selected space for a new room that is in no space", async () => {
+                await buildTree();
+                await run();
+                store.setActiveSpace(root, false);
+
+                create("!created-alone:server");
+
+                expect(store.activeSpace).toBe(root);
+            });
+        });
+
+        it("follows the open room when it is moved into a space below the selected one", async () => {
+            await buildTree();
+            await run();
+            store.setActiveSpace(root, false);
+            viewRoom(rootRoom);
+            const viewedSpy = jest.spyOn(SdkContextClass.instance.roomViewStore, "getRoomId").mockReturnValue(rootRoom);
+
+            mockChildren(root, [sub], [rootRoom]);
+            deliver(sub, mockChildren(sub, [subRoom, leaf, rootRoom]));
+            jest.runOnlyPendingTimers();
+            viewedSpy.mockRestore();
+
+            expect(store.activeSpace).toBe(sub);
         });
     });
 
@@ -284,6 +418,31 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
 
             expect(store.activeSpace).toBe(root);
             expect(viewedRoomIds).toEqual([dmRoomId]);
+        });
+
+        it("keeps the space for an unread DM the Verji module registered for it, even one missing from m.direct", async () => {
+            const backendDm = "!backend-dm:server";
+            const room = mkRoom(backendDm);
+            await buildTree();
+            await run();
+            // the module registers its DMs for a space's badge only with this setting on, as in Verji's configs
+            const realGetValue = SettingsStore.getValue;
+            const settingSpy = jest
+                .spyOn(SettingsStore, "getValue")
+                .mockImplementation((name: string, ...rest: any[]) =>
+                    name === UIFeature.VerjiSpaceDmBadges ? true : realGetValue.call(SettingsStore, name, ...rest),
+                );
+            try {
+                store.setVerjiDmRoomsForSpace(root, [room]);
+                firstUnread(backendDm);
+
+                store.setActiveRoomInSpace(root);
+                jest.runOnlyPendingTimers();
+            } finally {
+                settingSpy.mockRestore();
+            }
+
+            expect(store.activeSpace).toBe(root);
         });
     });
 });
