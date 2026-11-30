@@ -64,11 +64,6 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
     const leafRoom = "!room-in-leaf:server";
 
     const run = async (): Promise<void> => {
-        mocked(client).getRoom.mockImplementation((roomId) => rooms.find((room) => room.roomId === roomId) || null);
-        mocked(client).getRoomUpgradeHistory.mockImplementation((roomId) => {
-            const room = rooms.find((room) => room.roomId === roomId);
-            return room ? [room] : [];
-        });
         await testUtils.setupAsyncStoreWithClient(store, client);
         jest.runOnlyPendingTimers();
     };
@@ -157,6 +152,11 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
     beforeEach(async () => {
         jest.runOnlyPendingTimers();
         mocked(client).getVisibleRooms.mockReturnValue((rooms = []));
+        mocked(client).getRoom.mockImplementation((roomId) => rooms.find((room) => room.roomId === roomId) || null);
+        mocked(client).getRoomUpgradeHistory.mockImplementation((roomId) => {
+            const room = rooms.find((room) => room.roomId === roomId);
+            return room ? [room] : [];
+        });
         await SettingsStore.setValue("Spaces.enabledMetaSpaces", null, SettingLevel.DEVICE, {
             [MetaSpace.Home]: true,
             [MetaSpace.Favourites]: true,
@@ -273,6 +273,41 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
             expect(visible(filterFor(leaf), invited)).toBe(true);
         });
 
+        it("does not list an invite to a room outside the space", async () => {
+            const orphanInvite = "!orphan-invite:server";
+            const otherInvite = "!other-invite:server";
+            const otherSpace = "!other-space:server";
+            await buildTree();
+            mkRoom(orphanInvite);
+            mkRoom(otherInvite);
+            mkSpace(otherSpace, [otherInvite]);
+            markInvited(orphanInvite);
+            markInvited(otherInvite);
+            await run();
+
+            const rootList = filterFor(root);
+            expect(visible(rootList, orphanInvite)).toBe(false);
+            expect(visible(rootList, otherInvite)).toBe(false);
+            expect(visible(filterFor(otherSpace), otherInvite)).toBe(true);
+        });
+
+        it("drops an accepted invite linked only by its own m.space.parent from the lists of the spaces above it", async () => {
+            const linkedInvite = "!linked-invite:server";
+            await buildTree();
+            mkRoom(linkedInvite);
+            setParent(linkedInvite, leaf, false);
+            markInvited(linkedInvite);
+            await run();
+            const rootList = filterFor(root);
+            expect(visible(rootList, linkedInvite)).toBe(true);
+            const emitSpy = jest.spyOn(rootList, "emit");
+
+            accept(linkedInvite);
+
+            expect(emitSpy).toHaveBeenCalledWith(FILTER_CHANGED);
+            expect(visible(rootList, linkedInvite)).toBe(false);
+        });
+
         it("leaves the badges of a space counting the rooms below it", async () => {
             await buildTree();
             await run();
@@ -309,6 +344,21 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
                 viewedSpy.mockRestore();
             }
             expect(store.activeSpace).toBe(leaf);
+        });
+
+        it("switches away for an invite in another space's tree, which the selected space does not list", async () => {
+            const otherInvite = "!other-invite:server";
+            const otherSpace = "!other-space:server";
+            await buildTree();
+            mkRoom(otherInvite);
+            mkSpace(otherSpace, [otherInvite]);
+            markInvited(otherInvite);
+            await run();
+            store.setActiveSpace(root, false);
+
+            viewRoom(otherInvite);
+
+            expect(store.activeSpace).toBe(otherSpace);
         });
 
         it("stays in the space when the room is directly in it", async () => {
