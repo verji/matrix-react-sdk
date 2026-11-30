@@ -226,6 +226,17 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
             roomId = this.getNotificationState(space).getFirstRoomWithNotifications();
         }
 
+        // VERJI: a space lists only the rooms directly in it, so a room further down opens in the space it sits in.
+        // A DM stays in this space, where verji-roomsublist-module lists it.
+        if (
+            roomId &&
+            !isMetaSpace(space) &&
+            !this.isRoomInSpace(space, roomId, false) &&
+            !DMRoomMap.shared().getUserIdForRoomId(roomId)
+        ) {
+            this.switchToRelatedSpace(roomId);
+        }
+
         if (!!roomId) {
             defaultDispatcher.dispatch<ViewRoomPayload>({
                 action: Action.ViewRoom,
@@ -263,11 +274,13 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
             // if the space being selected is an invite then always view that invite
             // else if the last viewed room in this space is joined then view that
             // else view space home or home depending on what is being clicked on
+            // VERJI: only a room directly in the space, as only those are listed there. A room further down would
+            // switch straight to its own space, away from the one just selected.
             if (
                 roomId &&
                 cliSpace?.getMyMembership() !== KnownMembership.Invite &&
                 this.matrixClient.getRoom(roomId)?.getMyMembership() === KnownMembership.Join &&
-                this.isRoomInSpace(space, roomId)
+                this.isRoomInSpace(space, roomId, false)
             ) {
                 defaultDispatcher.dispatch<ViewRoomPayload>({
                     action: Action.ViewRoom,
@@ -925,7 +938,11 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
         // Verji specific: don't switch space on DM select if the setting is disabled
         if (!SettingsStore.getValue(UIFeature.SwitchSpaceOnDMSelect) && DMRoomMap.shared().getUserIdForRoomId(roomId))
             return;
-        if (!this.isRoomInSpace(this.activeSpace, roomId) && !this.matrixClient?.getRoom(roomId)?.isSpaceRoom()) {
+        // VERJI: a space lists only the rooms directly in it, so a room further down switches to its own space
+        if (
+            !this.isRoomInSpace(this.activeSpace, roomId, false) &&
+            !this.matrixClient?.getRoom(roomId)?.isSpaceRoom()
+        ) {
             this.switchToRelatedSpace(roomId);
         }
     };
@@ -935,6 +952,16 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
 
         // try to find the canonical parent first
         let parent: SpaceKey | undefined = this.getCanonicalParent(roomId)?.roomId;
+
+        // VERJI: otherwise, a space the room is directly in, one inside the active space first. A canonical parent
+        // counts only if the user is in it and may add rooms to it, so there often is none. A root space, the next
+        // step, would not list a room that sits further down.
+        if (!parent) {
+            const directParents = sortBy([...this.getKnownParents(roomId)], (spaceId) => spaceId);
+            parent =
+                directParents.find((spaceId) => this.getKnownParents(spaceId, true).has(this.activeSpace)) ??
+                directParents[0];
+        }
 
         // otherwise, try to find a root space which contains this room
         if (!parent) {

@@ -26,7 +26,7 @@ import SettingsStore from "../../../settings/SettingsStore";
 
 /**
  * A filter condition for the room list which reveals rooms which
- * are a member of a given space or if no space is selected shows:
+ * are directly in a given space or if no space is selected shows:
  *  + Orphaned rooms (ones not in any space you are a part of)
  *  + All DMs
  */
@@ -36,18 +36,20 @@ export class SpaceFilterCondition extends EventEmitter implements IFilterConditi
     private showPeopleInSpace = true;
     private space: SpaceKey = MetaSpace.Home;
 
+    // VERJI: a space lists only the rooms directly in it, not the rooms of the spaces nested below it. Those show when
+    // their own space is selected. Space badges still count the rooms below, since they do not come from this filter.
     public isVisible(room: Room): boolean {
-        return SpaceStore.instance.isRoomInSpace(this.space, room.roomId);
+        return SpaceStore.instance.isRoomInSpace(this.space, room.roomId, false);
     }
 
     private onStoreUpdate = async (forceUpdate = false): Promise<void> => {
         const beforeRoomIds = this.roomIds;
         // clone the set as it may be mutated by the space store internally
-        this.roomIds = new Set(SpaceStore.instance.getSpaceFilteredRoomIds(this.space));
+        this.roomIds = new Set(SpaceStore.instance.getSpaceFilteredRoomIds(this.space, false));
 
         const beforeUserIds = this.userIds;
         // clone the set as it may be mutated by the space store internally
-        this.userIds = new Set(SpaceStore.instance.getSpaceFilteredUserIds(this.space));
+        this.userIds = new Set(SpaceStore.instance.getSpaceFilteredUserIds(this.space, false));
 
         const beforeShowPeopleInSpace = this.showPeopleInSpace;
         this.showPeopleInSpace =

@@ -74,8 +74,17 @@ describe("SpaceFilterCondition", () => {
             const filter = initFilter(space1);
 
             expect(filter.isVisible(room1)).toEqual(true);
-            expect(SpaceStoreInstanceMock.isRoomInSpace).toHaveBeenCalledWith(space1, room1Id);
+            // VERJI: only the rooms directly in the space
+            expect(SpaceStoreInstanceMock.isRoomInSpace).toHaveBeenCalledWith(space1, room1Id, false);
         });
+    });
+
+    // VERJI: the filter watches the rooms and people directly in the space, the same sets isVisible uses
+    it("watches the rooms and people directly in the space", () => {
+        initFilter(space1);
+
+        expect(SpaceStoreInstanceMock.getSpaceFilteredRoomIds).toHaveBeenCalledWith(space1, false);
+        expect(SpaceStoreInstanceMock.getSpaceFilteredUserIds).toHaveBeenCalledWith(space1, false);
     });
 
     describe("onStoreUpdate", () => {
