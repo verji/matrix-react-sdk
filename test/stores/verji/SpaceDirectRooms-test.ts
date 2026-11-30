@@ -14,11 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// VERJI: a space lists only the rooms directly in it, and a room opened from elsewhere opens in the space it sits in.
+// VERJI: a space lists only the rooms directly in it, and invites to rooms below it, and a room opened from elsewhere
+// opens in a space that lists it.
 // These tests use the real SpaceStore and SpaceFilterCondition on a three-level tree: Root > Sub > Leaf.
 
 import { mocked } from "jest-mock";
-import { ClientEvent, EventType, MatrixEvent, Room, RoomStateEvent } from "matrix-js-sdk/src/matrix";
+import { ClientEvent, EventType, MatrixEvent, Room, RoomEvent, RoomStateEvent } from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
 
 import SpaceStore from "../../../src/stores/spaces/SpaceStore";
@@ -137,6 +138,19 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
     const viewRoom = (roomId: string): void =>
         defaultDispatcher.dispatch({ action: Action.ViewRoom, room_id: roomId }, true);
 
+    // the user is invited to the room, not in it
+    const invited = "!invited:server";
+    const markInvited = (roomId: string): void => {
+        mocked(client.getRoom(roomId)!.getMyMembership).mockReturnValue(KnownMembership.Invite);
+    };
+    // the user accepts the invite, as sync reports it
+    const accept = (roomId: string): void => {
+        const room = client.getRoom(roomId)!;
+        mocked(room.getMyMembership).mockReturnValue(KnownMembership.Join);
+        client.emit(RoomEvent.MyMembership, room, KnownMembership.Join, KnownMembership.Invite);
+        jest.runOnlyPendingTimers();
+    };
+
     let viewedRoomIds: string[] = [];
     let dispatcherRef: string;
 
@@ -212,6 +226,53 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
             expect(visible(rootList, rootRoom)).toBe(false);
         });
 
+        it("shows an invite to a room further down in every space above it", async () => {
+            await buildTree([invited]);
+            markInvited(invited);
+            await run();
+
+            expect(visible(filterFor(root), invited)).toBe(true);
+            expect(visible(filterFor(sub), invited)).toBe(true);
+            expect(visible(filterFor(leaf), invited)).toBe(true);
+            // the joined rooms beside it stay in their own space
+            expect(visible(filterFor(root), leafRoom)).toBe(false);
+        });
+
+        it("adds a new invite further down to the lists of the spaces above it", async () => {
+            await buildTree();
+            // Leaf already names the room as a child; the room itself arrives later, as an invite
+            mockChildren(leaf, [leafRoom, invited]);
+            await run();
+            const rootList = filterFor(root);
+            const emitSpy = jest.spyOn(rootList, "emit");
+
+            const room = mkRoom(invited);
+            markInvited(invited);
+            client.emit(ClientEvent.Room, room);
+            jest.runOnlyPendingTimers();
+
+            expect(emitSpy).toHaveBeenCalledWith(FILTER_CHANGED);
+            expect(visible(rootList, invited)).toBe(true);
+        });
+
+        it("drops an accepted invite from the lists of the spaces above it, though the rooms in them did not change", async () => {
+            await buildTree([invited]);
+            markInvited(invited);
+            await run();
+            const rootList = filterFor(root);
+            const subList = filterFor(sub);
+            const rootSpy = jest.spyOn(rootList, "emit");
+            const subSpy = jest.spyOn(subList, "emit");
+
+            accept(invited);
+
+            expect(rootSpy).toHaveBeenCalledWith(FILTER_CHANGED);
+            expect(subSpy).toHaveBeenCalledWith(FILTER_CHANGED);
+            expect(visible(rootList, invited)).toBe(false);
+            expect(visible(subList, invited)).toBe(false);
+            expect(visible(filterFor(leaf), invited)).toBe(true);
+        });
+
         it("leaves the badges of a space counting the rooms below it", async () => {
             await buildTree();
             await run();
@@ -229,6 +290,24 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
 
             viewRoom(leafRoom);
 
+            expect(store.activeSpace).toBe(leaf);
+        });
+
+        it("keeps the selected space for an invite further down, which it lists, and switches once it is accepted", async () => {
+            await buildTree([invited]);
+            markInvited(invited);
+            await run();
+            store.setActiveSpace(root, false);
+
+            viewRoom(invited);
+            expect(store.activeSpace).toBe(root);
+
+            const viewedSpy = jest.spyOn(SdkContextClass.instance.roomViewStore, "getRoomId").mockReturnValue(invited);
+            try {
+                accept(invited);
+            } finally {
+                viewedSpy.mockRestore();
+            }
             expect(store.activeSpace).toBe(leaf);
         });
 
@@ -423,6 +502,19 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
 
             expect(store.activeSpace).toBe(leaf);
             expect(viewedRoomIds).toEqual([leafRoom]);
+        });
+
+        it("keeps the space for an invite further down, which its list shows", async () => {
+            await buildTree([invited]);
+            markInvited(invited);
+            await run();
+            firstUnread(invited);
+
+            store.setActiveRoomInSpace(root);
+            jest.runOnlyPendingTimers();
+
+            expect(store.activeSpace).toBe(root);
+            expect(viewedRoomIds).toEqual([invited]);
         });
 
         it("keeps the space for an unread DM, which the space's People list shows", async () => {

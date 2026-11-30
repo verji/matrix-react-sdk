@@ -226,13 +226,13 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
             roomId = this.getNotificationState(space).getFirstRoomWithNotifications();
         }
 
-        // VERJI: a space lists only the rooms directly in it, so a room further down opens in the space it sits in.
-        // A DM stays in this space, where verji-roomsublist-module lists it - also one the module registered for the
-        // space's badge that is missing from m.direct.
+        // VERJI: a space lists only the rooms directly in it (and invites below it), so another room further down
+        // opens in the space it sits in. A DM stays in this space, where verji-roomsublist-module lists it - also one
+        // the module registered for the space's badge that is missing from m.direct.
         if (
             roomId &&
             !isMetaSpace(space) &&
-            !this.isRoomInSpace(space, roomId, false) &&
+            !this.isRoomListedInSpace(space, roomId) &&
             !DMRoomMap.shared().getUserIdForRoomId(roomId) &&
             !this.verjiDmRoomsBySpace.get(space)?.some((room) => room.roomId === roomId)
         ) {
@@ -276,13 +276,13 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
             // if the space being selected is an invite then always view that invite
             // else if the last viewed room in this space is joined then view that
             // else view space home or home depending on what is being clicked on
-            // VERJI: only a room directly in the space, as only those are listed there. A room further down would
-            // switch straight to its own space, away from the one just selected.
+            // VERJI: only a room the space lists, one directly in it. A room further down would switch straight to
+            // its own space, away from the one just selected.
             if (
                 roomId &&
                 cliSpace?.getMyMembership() !== KnownMembership.Invite &&
                 this.matrixClient.getRoom(roomId)?.getMyMembership() === KnownMembership.Join &&
-                this.isRoomInSpace(space, roomId, false)
+                this.isRoomListedInSpace(space, roomId)
             ) {
                 defaultDispatcher.dispatch<ViewRoomPayload>({
                     action: Action.ViewRoom,
@@ -483,6 +483,28 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
         }
 
         return false;
+    }
+
+    // VERJI: whether the space's own room list shows the room: a room directly in the space, or an invite to a room in
+    // a space below it, so that an invite is not hidden further down. A room opens in a space whose list shows it.
+    public isRoomListedInSpace(space: SpaceKey, roomId: string): boolean {
+        if (this.isRoomInSpace(space, roomId, false)) return true;
+        return !isMetaSpace(space) && this.isInvite(roomId) && this.getSpaceFilteredRoomIds(space, true).has(roomId);
+    }
+
+    // VERJI: the rooms the space's own room list shows, apart from DMs: those directly in it, and the invites to rooms
+    // in the spaces below it
+    public getSpaceListedRoomIds(space: SpaceKey): Set<string> {
+        const listed = new Set(this.getSpaceFilteredRoomIds(space, false));
+        if (isMetaSpace(space)) return listed;
+        this.getSpaceFilteredRoomIds(space, true).forEach((roomId) => {
+            if (this.isInvite(roomId)) listed.add(roomId);
+        });
+        return listed;
+    }
+
+    private isInvite(roomId: string): boolean {
+        return this.matrixClient?.getRoom(roomId)?.getMyMembership() === KnownMembership.Invite;
     }
 
     // get all rooms in a space
@@ -940,18 +962,15 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
         // Verji specific: don't switch space on DM select if the setting is disabled
         if (!SettingsStore.getValue(UIFeature.SwitchSpaceOnDMSelect) && DMRoomMap.shared().getUserIdForRoomId(roomId))
             return;
-        // VERJI: a space lists only the rooms directly in it, so a room further down switches to its own space
-        if (
-            !this.isRoomInSpace(this.activeSpace, roomId, false) &&
-            !this.matrixClient?.getRoom(roomId)?.isSpaceRoom()
-        ) {
+        // VERJI: a room the selected space does not list, one further down, switches to its own space
+        if (!this.isRoomListedInSpace(this.activeSpace, roomId) && !this.matrixClient?.getRoom(roomId)?.isSpaceRoom()) {
             this.switchToRelatedSpace(roomId);
         }
     };
 
-    // VERJI: the spaces whose own room list shows the room, sorted by id: those that list it as a child
-    // (m.space.child) and those the room names as its parent (m.space.parent), as the room list counts both.
-    private getSpacesListingRoom(roomId: string): string[] {
+    // VERJI: the spaces the room is directly in, sorted by id: those that list it as a child (m.space.child) and those
+    // the room names as its parent (m.space.parent), as the room list counts both.
+    private getDirectParentSpaces(roomId: string): string[] {
         const candidates = new Set([...this.getKnownParents(roomId), ...this.getParents(roomId).map((s) => s.roomId)]);
         return sortBy(
             [...candidates].filter((spaceId) => this.getSpaceFilteredRoomIds(spaceId, false).has(roomId)),
@@ -962,8 +981,8 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
     private switchToRelatedSpace = (roomId: string): void => {
         if (this.suggestedRooms.find((r) => r.room_id === roomId)) return;
 
-        // VERJI: only a space whose own list shows the room, as a space lists only the rooms directly in it
-        const directParents = this.getSpacesListingRoom(roomId);
+        // VERJI: only a space the room is directly in, as a space lists only those rooms (and invites below it)
+        const directParents = this.getDirectParentSpaces(roomId);
 
         // try to find the canonical parent first
         let parent: SpaceKey | undefined = this.getCanonicalParent(roomId)?.roomId;
@@ -1008,6 +1027,16 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
 
         if (!room.isSpaceRoom()) {
             this.onRoomsUpdate();
+
+            // VERJI: the spaces above the room's own space list it only while it is an invite, so once it is
+            // accepted they refresh their lists, though the rooms in them did not change
+            if (oldMembership === KnownMembership.Invite && membership !== KnownMembership.Invite) {
+                new Set(
+                    this.getDirectParentSpaces(room.roomId).flatMap((spaceId) => [
+                        ...this.getKnownParents(spaceId, true),
+                    ]),
+                ).forEach((spaceId) => this.emit(spaceId));
+            }
 
             if (membership === KnownMembership.Join) {
                 // the user just joined a room, remove it from the suggested list if it was there
@@ -1299,8 +1328,8 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
                     const createdId = payload.room_id;
                     if (
                         createdId &&
-                        !this.isRoomInSpace(this.activeSpace, createdId, false) &&
-                        this.getSpacesListingRoom(createdId).length
+                        !this.isRoomListedInSpace(this.activeSpace, createdId) &&
+                        this.getDirectParentSpaces(createdId).length
                     ) {
                         this.switchToRelatedSpace(createdId);
                     }
