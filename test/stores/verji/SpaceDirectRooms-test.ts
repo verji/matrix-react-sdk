@@ -290,6 +290,24 @@ describe("A space lists only the rooms directly in it (VERJI)", () => {
             expect(store.activeSpace).toBe(leaf);
         });
 
+        it.each([
+            ["has left", KnownMembership.Leave],
+            ["is only invited to", KnownMembership.Invite],
+        ])("never switches to a canonical parent the user %s", async (_case, membership) => {
+            // the space still lists the room as a child, and the room names it as its canonical parent
+            const otherSpace = "!a-other-space:server";
+            await buildTree();
+            mkSpace(otherSpace, [leafRoom]);
+            mocked(client.getRoom(otherSpace)!.getMyMembership).mockReturnValue(membership);
+            setParent(leafRoom, otherSpace, true);
+            await run();
+            store.setActiveSpace(root, false);
+
+            viewRoom(leafRoom);
+
+            expect(store.activeSpace).toBe(leaf);
+        });
+
         describe("just created", () => {
             let viewedSpy: jest.SpyInstance;
             beforeEach(() => {

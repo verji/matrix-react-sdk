@@ -962,14 +962,18 @@ export class SpaceStoreClass extends AsyncStoreWithClient<IState> {
     private switchToRelatedSpace = (roomId: string): void => {
         if (this.suggestedRooms.find((r) => r.room_id === roomId)) return;
 
+        // VERJI: only a space whose own list shows the room, as a space lists only the rooms directly in it
+        const directParents = this.getSpacesListingRoom(roomId);
+
         // try to find the canonical parent first
         let parent: SpaceKey | undefined = this.getCanonicalParent(roomId)?.roomId;
+        // VERJI: ... one that lists the room: not a space the user has left or is only invited to
+        if (parent && !directParents.includes(parent)) parent = undefined;
 
         // VERJI: otherwise, a space the room is directly in, one inside the active space first. A canonical parent
         // counts only if the user is in it and may add rooms to it, so there often is none. A root space, the next
         // step, would not list a room that sits further down.
         if (!parent) {
-            const directParents = this.getSpacesListingRoom(roomId);
             parent =
                 directParents.find((spaceId) => this.getKnownParents(spaceId, true).has(this.activeSpace)) ??
                 directParents[0];
