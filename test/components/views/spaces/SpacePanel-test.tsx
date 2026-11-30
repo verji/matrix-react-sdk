@@ -106,6 +106,8 @@ jest.mock("../../../../src/stores/spaces/SpaceStore", () => {
         spacePanelSpaces: string[] = [];
         activeSpace: SpaceKey = "!space1";
         getChildSpaces = () => [] as Room[];
+        // VERJI: a space item asks for the spaces above the selected one, to expand them
+        getKnownParents = () => new Set<string>();
         getNotificationState = () => null as SpaceNotificationState | null;
         setActiveSpace = jest.fn();
         moveRootSpace = jest.fn();

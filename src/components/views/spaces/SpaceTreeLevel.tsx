@@ -47,6 +47,7 @@ import { NotificationState } from "../../../stores/notifications/NotificationSta
 import SpaceContextMenu from "../context_menus/SpaceContextMenu";
 import { useRovingTabIndex } from "../../../accessibility/RovingTabIndex";
 import { KeyBindingAction } from "../../../accessibility/KeyboardShortcuts";
+import { arrayHasDiff } from "../../../utils/arrays";
 
 type ButtonProps<T extends keyof JSX.IntrinsicElements> = Omit<
     ComponentProps<typeof AccessibleButton<T>>,
@@ -221,9 +222,32 @@ export class SpaceItem extends React.PureComponent<IItemProps, IItemState> {
         this.props.space.on(RoomEvent.Name, this.onRoomNameChange);
     }
 
+    public componentDidMount(): void {
+        this.expandToSelectedSpace();
+    }
+
+    public componentDidUpdate(prevProps: IItemProps): void {
+        // VERJI: only when the selection changes, so a space the user collapses afterwards stays collapsed
+        if (arrayHasDiff(prevProps.activeSpaces, this.props.activeSpaces)) this.expandToSelectedSpace();
+    }
+
     public componentWillUnmount(): void {
         SpaceStore.instance.off(this.props.space.roomId, this.onSpaceUpdate);
         this.props.space.off(RoomEvent.Name, this.onRoomNameChange);
+    }
+
+    // VERJI: a room opened from elsewhere can switch to a space nested below a collapsed one, which would leave
+    // nothing in the panel selected. A space that holds the selected space below it expands, as a click on its
+    // toggle would, so the selected space is always in view.
+    private expandToSelectedSpace(): void {
+        if (!this.state.collapsed) return;
+        const holdsSelected = this.props.activeSpaces.some((spaceKey) =>
+            SpaceStore.instance.getKnownParents(spaceKey, true).has(this.props.space.roomId),
+        );
+        if (!holdsSelected) return;
+
+        SpaceTreeLevelLayoutStore.instance.setSpaceCollapsedState(this.props.space.roomId, this.props.parents, false);
+        this.setState({ collapsed: false });
     }
 
     private onSpaceUpdate = (): void => {
