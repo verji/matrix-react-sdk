@@ -47,6 +47,7 @@ import { NotificationState } from "../../../stores/notifications/NotificationSta
 import SpaceContextMenu from "../context_menus/SpaceContextMenu";
 import { useRovingTabIndex } from "../../../accessibility/RovingTabIndex";
 import { KeyBindingAction } from "../../../accessibility/KeyboardShortcuts";
+import { arrayHasDiff } from "../../../utils/arrays";
 
 type ButtonProps<T extends keyof JSX.IntrinsicElements> = Omit<
     ComponentProps<typeof AccessibleButton<T>>,
@@ -180,6 +181,23 @@ export const SpaceButton = <T extends keyof JSX.IntrinsicElements>({
     );
 };
 
+// VERJI: whether the panel shows the selected space somewhere below this space, following the sub-spaces it lists
+// under each space (all but those already above it). Every space on the way is stored as expanded, under the path
+// the panel shows it with, so one not on screen yet opens expanded.
+const revealTowards = (spaceId: string, parents: Set<string> | undefined, selected: SpaceKey): boolean => {
+    const path = new Set(parents).add(spaceId);
+    let leads = false;
+    for (const child of SpaceStore.instance.getChildSpaces(spaceId)) {
+        if (parents?.has(child.roomId)) continue;
+        if (child.roomId === selected || revealTowards(child.roomId, path, selected)) leads = true;
+    }
+    if (leads) SpaceTreeLevelLayoutStore.instance.setSpaceCollapsedState(spaceId, parents, false);
+    return leads;
+};
+
+const revealsAny = (spaceId: string, parents: Set<string> | undefined, selected: SpaceKey[]): boolean =>
+    selected.map((spaceKey) => revealTowards(spaceId, parents, spaceKey)).some(Boolean);
+
 interface IItemProps extends InputHTMLAttributes<HTMLLIElement> {
     space: Room;
     activeSpaces: SpaceKey[];
@@ -205,6 +223,11 @@ export class SpaceItem extends React.PureComponent<IItemProps, IItemState> {
     public constructor(props: IItemProps) {
         super(props);
 
+        // VERJI: on the panel's first render a root space reveals the selected space, before the spaces below it read
+        // their state. A nested space opens with the state stored for it, so one the user collapsed stays collapsed
+        // when its parent or the panel opens again.
+        if (!props.isNested) revealsAny(props.space.roomId, props.parents, props.activeSpaces);
+
         const collapsed = SpaceTreeLevelLayoutStore.instance.getSpaceCollapsedState(
             props.space.roomId,
             this.props.parents,
@@ -219,6 +242,18 @@ export class SpaceItem extends React.PureComponent<IItemProps, IItemState> {
 
         SpaceStore.instance.on(this.props.space.roomId, this.onSpaceUpdate);
         this.props.space.on(RoomEvent.Name, this.onRoomNameChange);
+    }
+
+    // VERJI: a room opened from elsewhere can switch to a space nested below a collapsed one, which would leave
+    // nothing in the panel selected. When the selection changes, a space the panel shows it below expands, as a
+    // click on its toggle would, and so do the spaces between them, so the selected space comes into view. Only a
+    // change of selection does this, so a space the user collapses afterwards stays collapsed.
+    public componentDidUpdate(prevProps: IItemProps): void {
+        if (!arrayHasDiff(prevProps.activeSpaces, this.props.activeSpaces)) return;
+        const { space, parents, activeSpaces } = this.props;
+        if (revealsAny(space.roomId, parents, activeSpaces) && this.state.collapsed) {
+            this.setState({ collapsed: false });
+        }
     }
 
     public componentWillUnmount(): void {

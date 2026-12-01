@@ -28,9 +28,9 @@ jest.mock("../../../../src/stores/spaces/SpaceStore", () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const EventEmitter = require("events");
     class MockSpaceStore extends EventEmitter {
-        isRoomInSpace = jest.fn();
+        isRoomListedInSpace = jest.fn();
         getSpaceFilteredUserIds = jest.fn().mockReturnValue(new Set<string>([]));
-        getSpaceFilteredRoomIds = jest.fn().mockReturnValue(new Set<string>([]));
+        getSpaceListedRoomIds = jest.fn().mockReturnValue(new Set<string>([]));
     }
     return { instance: new MockSpaceStore() };
 });
@@ -58,7 +58,7 @@ describe("SpaceFilterCondition", () => {
         jest.resetAllMocks();
         SettingsStoreMock.getValue.mockClear().mockImplementation(makeMockGetValue());
         SpaceStoreInstanceMock.getSpaceFilteredUserIds.mockReturnValue(new Set([]));
-        SpaceStoreInstanceMock.isRoomInSpace.mockReturnValue(true);
+        SpaceStoreInstanceMock.isRoomListedInSpace.mockReturnValue(true);
     });
 
     const initFilter = (space: SpaceKey): SpaceFilterCondition => {
@@ -70,12 +70,21 @@ describe("SpaceFilterCondition", () => {
 
     describe("isVisible", () => {
         const room1 = { roomId: room1Id } as unknown as Room;
-        it("calls isRoomInSpace correctly", () => {
+        // VERJI: the rooms directly in the space, and invites below it
+        it("asks the space store whether the space lists the room", () => {
             const filter = initFilter(space1);
 
             expect(filter.isVisible(room1)).toEqual(true);
-            expect(SpaceStoreInstanceMock.isRoomInSpace).toHaveBeenCalledWith(space1, room1Id);
+            expect(SpaceStoreInstanceMock.isRoomListedInSpace).toHaveBeenCalledWith(space1, room1Id);
         });
+    });
+
+    // VERJI: the filter watches the rooms the space lists and the people directly in it, the sets isVisible uses
+    it("watches the rooms the space lists and the people directly in it", () => {
+        initFilter(space1);
+
+        expect(SpaceStoreInstanceMock.getSpaceListedRoomIds).toHaveBeenCalledWith(space1);
+        expect(SpaceStoreInstanceMock.getSpaceFilteredUserIds).toHaveBeenCalledWith(space1, false);
     });
 
     describe("onStoreUpdate", () => {
@@ -140,7 +149,7 @@ describe("SpaceFilterCondition", () => {
             const emitSpy = jest.spyOn(filter, "emit");
 
             // update mock so filter would emit change if it was listening to space1
-            SpaceStoreInstanceMock.getSpaceFilteredRoomIds.mockReturnValue(new Set([room1Id]));
+            SpaceStoreInstanceMock.getSpaceListedRoomIds.mockReturnValue(new Set([room1Id]));
             SpaceStoreInstanceMock.emit(space1);
             jest.runOnlyPendingTimers();
             // no filter changed event
@@ -154,7 +163,7 @@ describe("SpaceFilterCondition", () => {
             const emitSpy = jest.spyOn(filter, "emit");
 
             // update mock so filter would emit change if it was listening to space1
-            SpaceStoreInstanceMock.getSpaceFilteredRoomIds.mockReturnValue(new Set([room1Id]));
+            SpaceStoreInstanceMock.getSpaceListedRoomIds.mockReturnValue(new Set([room1Id]));
             SpaceStoreInstanceMock.emit(space1);
             jest.runOnlyPendingTimers();
             // no filter changed event
@@ -163,7 +172,7 @@ describe("SpaceFilterCondition", () => {
 
         describe("when directChildRoomIds change", () => {
             beforeEach(() => {
-                SpaceStoreInstanceMock.getSpaceFilteredRoomIds.mockReturnValue(new Set([room1Id, room2Id]));
+                SpaceStoreInstanceMock.getSpaceListedRoomIds.mockReturnValue(new Set([room1Id, room2Id]));
             });
             const filterChangedCases = [
                 ["room added", [room1Id, room2Id, room3Id]],
@@ -175,7 +184,7 @@ describe("SpaceFilterCondition", () => {
                 const filter = initFilter(space1);
                 const emitSpy = jest.spyOn(filter, "emit");
 
-                SpaceStoreInstanceMock.getSpaceFilteredRoomIds.mockReturnValue(new Set(rooms));
+                SpaceStoreInstanceMock.getSpaceListedRoomIds.mockReturnValue(new Set(rooms));
                 SpaceStoreInstanceMock.emit(space1);
                 jest.runOnlyPendingTimers();
                 expect(emitSpy).toHaveBeenCalledWith(FILTER_CHANGED);
