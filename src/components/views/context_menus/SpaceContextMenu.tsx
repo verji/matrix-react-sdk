@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import React, { useContext, useState } from "react";
+import React, { useContext } from "react";
 import { Room, EventType, RoomType } from "matrix-js-sdk/src/matrix";
 import { logger } from "matrix-js-sdk/src/logger";
 
@@ -85,14 +85,9 @@ const SpaceContextMenu: React.FC<IProps> = ({ space, hideHeader, onFinished, ...
         space,
         organizationApi && isGateOffered(addExistingGuestOrgGate),
     );
-    // VERJI: how the space panel lists this space's child spaces (verji/verji-src#2838). The choice is room account
-    // data, which reads as changed only once the homeserver echoes it back, so the menu shows the user's choice at
-    // once and falls back to the stored one if saving it fails. Hooks too, so before the early return.
-    const storedSortChildSpacesBy = useSettingValue<SortChildSpacesBy>(
-        "Spaces.sortChildSpacesBy",
-        space?.roomId ?? null,
-    );
-    const [chosenSortChildSpacesBy, setChosenSortChildSpacesBy] = useState<SortChildSpacesBy>();
+    // VERJI: how the space panel lists this space's child spaces (verji/verji-src#2838). The settings echo a choice at
+    // once while it is saved, and go back to the stored one if saving fails. A hook, so before the early return.
+    const sortChildSpacesBy = useSettingValue<SortChildSpacesBy>("Spaces.sortChildSpacesBy", space?.roomId ?? null);
 
     if (!space) return null;
 
@@ -339,14 +334,10 @@ const SpaceContextMenu: React.FC<IProps> = ({ space, hideHeader, onFinished, ...
     // menu (verji/verji-src#2838). Choosing one keeps the menu open, as there; Enter closes it.
     let sortSection: JSX.Element | null = null;
     if (SpaceStore.instance.getChildSpaces(space.roomId).length > 0) {
-        const sortsByName = (chosenSortChildSpacesBy ?? storedSortChildSpacesBy) === SortChildSpacesBy.Name;
+        const sortsByName = sortChildSpacesBy === SortChildSpacesBy.Name;
         const onSortChange = (sortBy: SortChildSpacesBy): void => {
-            setChosenSortChildSpacesBy(sortBy);
             SettingsStore.setValue("Spaces.sortChildSpacesBy", space.roomId, SettingLevel.ROOM_ACCOUNT, sortBy).catch(
-                (e) => {
-                    logger.error("[Verji.SpacePanel] Failed to save how a space's child spaces are sorted", e);
-                    setChosenSortChildSpacesBy(undefined);
-                },
+                (e) => logger.error("[Verji.SpacePanel] Failed to save how a space's child spaces are sorted", e),
             );
         };
 

@@ -288,9 +288,9 @@ export class SpaceItem extends React.PureComponent<IItemProps, IItemState> {
         });
     };
 
-    // VERJI: verji/verji-src#2838
+    // VERJI: verji/verji-src#2838. The client passes on every room's renames, so the cheap check comes first.
     private onChildSpaceNameChange = (room: Room): void => {
-        if (this.sortsChildSpacesByName && this.state.childSpaces.includes(room)) this.onSpaceUpdate();
+        if (this.state.childSpaces.includes(room) && this.sortsChildSpacesByName) this.onSpaceUpdate();
     };
 
     // VERJI: verji/verji-src#2838

@@ -22,6 +22,7 @@ import React from "react";
 import { act, render } from "@testing-library/react";
 import { mocked } from "jest-mock";
 import { MatrixClient, MatrixEvent, Room, RoomEvent } from "matrix-js-sdk/src/matrix";
+import { defer } from "matrix-js-sdk/src/utils";
 
 import { SpaceItem } from "../../../../../src/components/views/spaces/SpaceTreeLevel";
 import MatrixClientContext from "../../../../../src/contexts/MatrixClientContext";
@@ -29,6 +30,8 @@ import { MetaSpace } from "../../../../../src/stores/spaces";
 import SpaceStore from "../../../../../src/stores/spaces/SpaceStore";
 import SpaceTreeLevelLayoutStore from "../../../../../src/stores/spaces/SpaceTreeLevelLayoutStore";
 import { SortChildSpacesBy } from "../../../../../src/settings/enums/SortChildSpacesBy";
+import SettingsStore from "../../../../../src/settings/SettingsStore";
+import { SettingLevel } from "../../../../../src/settings/SettingLevel";
 import { mkStubRoom, stubClient } from "../../../../test-utils";
 import DMRoomMap from "../../../../../src/utils/DMRoomMap";
 import { setEnglishAsDefaultLocale } from "../../../../test-utils/verji/englishDefaultLocale";
@@ -183,6 +186,48 @@ describe("The space panel sorts a space's child spaces as the user chose (VERJI)
         rename(bergen, "Ålesund");
 
         expect(shownNames()).toEqual(["Guest Organizations", "Zebra", "Åsane", "Ålesund", "Ørsta"]);
+    });
+
+    it("shows A-Z at once while the choice is saved, and the order added again when saving fails", async () => {
+        const save = defer<{}>();
+        mocked(client.setRoomAccountData).mockReturnValue(save.promise);
+        render(panel());
+
+        let saved: Promise<void>;
+        act(() => {
+            saved = SettingsStore.setValue(
+                "Spaces.sortChildSpacesBy",
+                guestOrgs,
+                SettingLevel.ROOM_ACCOUNT,
+                SortChildSpacesBy.Name,
+            );
+        });
+        expect(shownNames()).toEqual(["Guest Organizations", "Bergen", "Zebra", "Ørsta", "Åsane"]);
+
+        await act(async () => {
+            save.reject(new Error("offline"));
+            await saved;
+        });
+
+        expect(shownNames()).toEqual(["Guest Organizations", "Zebra", "Åsane", "Bergen", "Ørsta"]);
+    });
+
+    it("stops watching the choice when the space leaves the panel", () => {
+        const watchSetting = jest.spyOn(SettingsStore, "watchSetting");
+        const unwatchSetting = jest.spyOn(SettingsStore, "unwatchSetting");
+        const { unmount } = render(panel());
+        const watching = watchSetting.mock.calls
+            .map(([settingName], i) => [settingName, watchSetting.mock.results[i].value])
+            .filter(([settingName]) => settingName === "Spaces.sortChildSpacesBy")
+            .map(([, ref]) => ref);
+        expect(watching.length).toBeGreaterThan(0);
+
+        unmount();
+
+        expect(unwatchSetting.mock.calls.map(([ref]) => ref)).toEqual(expect.arrayContaining(watching));
+        // one by one: restoring all mocks would also undo the English default locale
+        watchSetting.mockRestore();
+        unwatchSetting.mockRestore();
     });
 
     it("stops listening for renames when the space leaves the panel", () => {

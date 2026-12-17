@@ -66,6 +66,11 @@ export default class LocalEchoWrapper extends SettingsHandler {
         try {
             await handlerPromise;
         } catch (e) {
+            // VERJI: drop the value that failed to save before the rollback notice, so a watcher that reads the
+            // setting back gets the stored value rather than the failed one (verji/verji-src#2838)
+            if (bySetting[cacheRoomId] === newValue) {
+                delete bySetting[cacheRoomId];
+            }
             // notify of a rollback
             this.handler.watchers?.notifyUpdate(settingName, roomId, this.level, currentValue);
         } finally {
