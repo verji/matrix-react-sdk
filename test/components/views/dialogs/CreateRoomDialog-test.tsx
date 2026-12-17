@@ -61,7 +61,8 @@ describe("<CreateRoomDialog />", () => {
         await flushPromises();
 
         expect(screen.getByText(/^Only people invited will be able to find and join this room/)).toBeInTheDocument();
-        expect(screen.queryByText(/^Everyone in .* will be able to find and join this room/)).not.toBeInTheDocument();
+        // The space's name is its own element, so the label's own text is "Everyone in  will be able to find and join...".
+        expect(screen.queryByText(/Everyone in/)).not.toBeInTheDocument();
 
         fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Test Room Name" } });
         fireEvent.click(screen.getByText("Create room"));
