@@ -23,7 +23,7 @@ import { mocked } from "jest-mock";
 
 import type { OrgUnit } from "@verji/verji-api-sdk";
 import { mkEvent, mockStateEventImplementation, stubClient } from "../../../../test-utils";
-import { useEnglishAsDefaultLocale } from "../../../../test-utils/verji/englishDefaultLocale";
+import { setEnglishAsDefaultLocale } from "../../../../test-utils/verji/englishDefaultLocale";
 import AddExistingGuestOrgDialog, {
     showAddExistingGuestOrgDialog,
 } from "../../../../../src/components/views/dialogs/verji/AddExistingGuestOrgDialog";
@@ -169,7 +169,7 @@ describe("<AddExistingGuestOrgDialog />", () => {
             { id: "org-oe", name: "Ørsta AS", orgUnitCategoryId: null },
             { id: "org-b", name: "Bergen AS", orgUnitCategoryId: null },
         ]);
-        const restoreLocale = useEnglishAsDefaultLocale();
+        const restoreLocale = setEnglishAsDefaultLocale();
         try {
             renderDialog();
 

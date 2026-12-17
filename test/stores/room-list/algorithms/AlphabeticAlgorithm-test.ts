@@ -19,7 +19,7 @@ import { MatrixClient, Room } from "matrix-js-sdk/src/matrix";
 import { mkStubRoom, stubClient } from "../../../test-utils";
 import { DefaultTagID } from "../../../../src/stores/room-list/models";
 import { IAlgorithm } from "../../../../src/stores/room-list/algorithms/tag-sorting/IAlgorithm";
-import { useEnglishAsDefaultLocale } from "../../../test-utils/verji/englishDefaultLocale";
+import { setEnglishAsDefaultLocale } from "../../../test-utils/verji/englishDefaultLocale";
 
 describe("AlphabeticAlgorithm", () => {
     let restoreLocale: () => void;
@@ -27,7 +27,7 @@ describe("AlphabeticAlgorithm", () => {
     let client: MatrixClient;
 
     beforeAll(() => {
-        restoreLocale = useEnglishAsDefaultLocale();
+        restoreLocale = setEnglishAsDefaultLocale();
         // Loaded, with whatever it compares names with, after the default locale is English, so a
         // comparer that leaves the locale out (as matrix-js-sdk's `compare` does) would put Å with A.
         jest.isolateModules(() => {
@@ -50,11 +50,12 @@ describe("AlphabeticAlgorithm", () => {
     const names = (rooms: Room[]): string[] => rooms.map((r) => r.name);
 
     it("sorts rooms A-Z with Æ, Ø and Å after Z, even where the browser's language is English", () => {
-        const rooms = ["Åsane", "Zebra", "Ørsta", "Bergen", "Ærfugl"].map((name, i) =>
+        const rooms = ["Åsane", "Zebra", "Ørsta", "Aasen", "Bergen", "Ærfugl"].map((name, i) =>
             mkStubRoom(`!room${i}:example.org`, name, client),
         );
 
         expect(names(algorithm.sortRooms(rooms, DefaultTagID.Favourite))).toEqual([
+            "Aasen",
             "Bergen",
             "Zebra",
             "Ærfugl",
