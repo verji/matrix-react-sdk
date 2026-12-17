@@ -3,6 +3,9 @@
     "Cases": "Cases",
     "Projects": "Projects",
     "verji": {
+        "sort_child_spaces": {
+            "date_added": "Date added"
+        },
         "add_existing": {
             "add_rooms": "Add existing rooms",
             "added": "Added",

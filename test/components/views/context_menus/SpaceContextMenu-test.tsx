@@ -16,6 +16,7 @@ limitations under the License.
 
 import React from "react";
 import { MatrixClient, Room } from "matrix-js-sdk/src/matrix";
+import { logger } from "matrix-js-sdk/src/logger"; // VERJI: verji/verji-src#2838
 import { Mocked, mocked } from "jest-mock";
 import { act, prettyDOM, render, RenderResult, screen, waitFor } from "@testing-library/react"; // VERJI: act, waitFor for verji/verji-src#1507
 import userEvent from "@testing-library/user-event";
@@ -46,6 +47,10 @@ import {
     markBringingIn,
     markBroughtIn,
 } from "../../../../src/stores/verji/verjiOrgUnitRooms"; // VERJI: verji/verji-src#2117
+// VERJI: verji/verji-src#2838
+import SpaceStore from "../../../../src/stores/spaces/SpaceStore";
+import { SettingLevel } from "../../../../src/settings/SettingLevel";
+import { SortChildSpacesBy } from "../../../../src/settings/enums/SortChildSpacesBy";
 
 jest.mock("../../../../src/customisations/helpers/UIComponents", () => ({
     shouldShowComponent: jest.fn(),
@@ -992,6 +997,108 @@ describe("<SpaceContextMenu />", () => {
                 expect(screen.queryByTestId("add-to-space-header")).not.toBeInTheDocument();
                 unmount();
             }
+        });
+    });
+
+    // VERJI: "Sort by: Date added / A-Z" for a space's child spaces (verji/verji-src#2838)
+    describe("the Sort by group for a space's child spaces", () => {
+        const space = makeMockSpace({ roomId: "!space:server" });
+        const childSpace = { roomId: "!child:server", name: "Child" } as unknown as Room;
+        // the user's choice for this space, as the settings would give it; unset, the default applies
+        let storedSortChildSpacesBy: SortChildSpacesBy | undefined;
+        let setValue: jest.SpyInstance;
+
+        const sortGroup = (): HTMLElement | null => screen.queryByTestId("sort-child-spaces");
+        const dateAdded = (): HTMLElement =>
+            screen.getByRole("menuitemradio", { name: _t("verji|sort_child_spaces|date_added") });
+        const aToZ = (): HTMLElement => screen.getByRole("menuitemradio", { name: _t("room_list|sort_by_alphabet") });
+
+        beforeEach(() => {
+            storedSortChildSpacesBy = undefined;
+            jest.spyOn(SpaceStore.instance, "getChildSpaces").mockImplementation((spaceId) =>
+                spaceId === space.roomId ? [childSpace] : [],
+            );
+            const realGetValue = SettingsStore.getValue.bind(SettingsStore);
+            jest.spyOn(SettingsStore, "getValue").mockImplementation(
+                (name: string, roomId: string | null = null, excludeDefault = false) =>
+                    name === "Spaces.sortChildSpacesBy" && roomId === space.roomId && storedSortChildSpacesBy
+                        ? storedSortChildSpacesBy
+                        : realGetValue(name, roomId, excludeDefault),
+            );
+            setValue = jest.spyOn(SettingsStore, "setValue").mockResolvedValue(undefined);
+        });
+
+        afterEach(() => {
+            jest.restoreAllMocks();
+        });
+
+        it("offers Sort by at the top of the menu of a space with child spaces, with Date added chosen", () => {
+            renderComponent({ space });
+
+            expect(sortGroup()).toHaveTextContent(_t("room_list|sort_by"));
+            expect(dateAdded()).toBeChecked();
+            expect(aToZ()).not.toBeChecked();
+            const spaceHome = screen.getByRole("menuitem", { name: _t("space|context_menu|home") });
+            expect(sortGroup()!.compareDocumentPosition(spaceHome) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        });
+
+        it("does not offer Sort by for a space without child spaces", () => {
+            renderComponent({ space: makeMockSpace({ roomId: "!lonely:server" }) });
+
+            expect(sortGroup()).not.toBeInTheDocument();
+            expect(screen.getByRole("menuitem", { name: _t("space|context_menu|home") })).toBeInTheDocument();
+        });
+
+        it("shows A-Z chosen when the user chose it for this space", () => {
+            storedSortChildSpacesBy = SortChildSpacesBy.Name;
+            renderComponent({ space });
+
+            expect(aToZ()).toBeChecked();
+            expect(dateAdded()).not.toBeChecked();
+        });
+
+        it("saves A-Z for this space in the user's room account data, and keeps the menu open", async () => {
+            const onFinished = jest.fn();
+            renderComponent({ space, onFinished });
+
+            await userEvent.click(aToZ());
+
+            expect(setValue).toHaveBeenCalledWith(
+                "Spaces.sortChildSpacesBy",
+                space.roomId,
+                SettingLevel.ROOM_ACCOUNT,
+                SortChildSpacesBy.Name,
+            );
+            // shown at once, before the homeserver echoes the account data back
+            expect(aToZ()).toBeChecked();
+            expect(onFinished).not.toHaveBeenCalled();
+        });
+
+        it("saves Date added when the user goes back to it", async () => {
+            storedSortChildSpacesBy = SortChildSpacesBy.Name;
+            renderComponent({ space });
+
+            await userEvent.click(dateAdded());
+
+            expect(setValue).toHaveBeenCalledWith(
+                "Spaces.sortChildSpacesBy",
+                space.roomId,
+                SettingLevel.ROOM_ACCOUNT,
+                SortChildSpacesBy.DateAdded,
+            );
+            expect(dateAdded()).toBeChecked();
+        });
+
+        it("shows the stored choice again when saving fails", async () => {
+            setValue.mockRejectedValue(new Error("offline"));
+            const loggedError = jest.spyOn(logger, "error").mockImplementation(() => {});
+            renderComponent({ space });
+
+            await userEvent.click(aToZ());
+
+            await waitFor(() => expect(dateAdded()).toBeChecked());
+            expect(aToZ()).not.toBeChecked();
+            expect(loggedError).toHaveBeenCalled();
         });
     });
 

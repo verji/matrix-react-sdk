@@ -14,8 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import React, { useContext } from "react";
+import React, { useContext, useState } from "react";
 import { Room, EventType, RoomType } from "matrix-js-sdk/src/matrix";
+import { logger } from "matrix-js-sdk/src/logger";
 
 import { IProps as IContextMenuProps } from "../../structures/ContextMenu";
 import IconizedContextMenu, { IconizedContextMenuOption, IconizedContextMenuOptionList } from "./IconizedContextMenu";
@@ -34,7 +35,7 @@ import { ButtonEvent } from "../elements/AccessibleButton";
 import defaultDispatcher from "../../../dispatcher/dispatcher";
 import { BetaPill } from "../beta/BetaCard";
 import SettingsStore from "../../../settings/SettingsStore";
-import { useFeatureEnabled } from "../../../hooks/useSettings";
+import { useFeatureEnabled, useSettingValue } from "../../../hooks/useSettings";
 import { Action } from "../../../dispatcher/actions";
 import { shouldShowComponent } from "../../../customisations/helpers/UIComponents";
 import { UIComponent, UIFeature } from "../../../settings/UIFeature";
@@ -54,6 +55,10 @@ import { showAddExistingGuestOrgDialog } from "../dialogs/verji/AddExistingGuest
 import { showAddExistingRoomToOrgUnitDialog } from "../dialogs/verji/AddExistingRoomToOrgUnitDialog";
 import { isOrganizationApiConfigured } from "../../../stores/verji/verjiOrgUnitRooms";
 import { useHasOrgUnitWithoutCategory } from "../../../hooks/useHasOrgUnitWithoutCategory";
+import { StyledMenuItemRadio } from "../../../accessibility/context_menu/StyledMenuItemRadio";
+import { SettingLevel } from "../../../settings/SettingLevel";
+import { SortChildSpacesBy } from "../../../settings/enums/SortChildSpacesBy";
+import SpaceStore from "../../../stores/spaces/SpaceStore";
 
 interface IProps extends IContextMenuProps {
     space?: Room;
@@ -80,6 +85,14 @@ const SpaceContextMenu: React.FC<IProps> = ({ space, hideHeader, onFinished, ...
         space,
         organizationApi && isGateOffered(addExistingGuestOrgGate),
     );
+    // VERJI: how the space panel lists this space's child spaces (verji/verji-src#2838). The choice is room account
+    // data, which reads as changed only once the homeserver echoes it back, so the menu shows the user's choice at
+    // once and falls back to the stored one if saving it fails. Hooks too, so before the early return.
+    const storedSortChildSpacesBy = useSettingValue<SortChildSpacesBy>(
+        "Spaces.sortChildSpacesBy",
+        space?.roomId ?? null,
+    );
+    const [chosenSortChildSpacesBy, setChosenSortChildSpacesBy] = useState<SortChildSpacesBy>();
 
     if (!space) return null;
 
@@ -322,10 +335,52 @@ const SpaceContextMenu: React.FC<IProps> = ({ space, hideHeader, onFinished, ...
         openSpace(ev);
     };
 
+    // VERJI START: "Sort by: Date added / A-Z", for a space that has child spaces, at the top as in the room list's
+    // menu (verji/verji-src#2838). Choosing one keeps the menu open, as there; Enter closes it.
+    let sortSection: JSX.Element | null = null;
+    if (SpaceStore.instance.getChildSpaces(space.roomId).length > 0) {
+        const sortsByName = (chosenSortChildSpacesBy ?? storedSortChildSpacesBy) === SortChildSpacesBy.Name;
+        const onSortChange = (sortBy: SortChildSpacesBy): void => {
+            setChosenSortChildSpacesBy(sortBy);
+            SettingsStore.setValue("Spaces.sortChildSpacesBy", space.roomId, SettingLevel.ROOM_ACCOUNT, sortBy).catch(
+                (e) => {
+                    logger.error("[Verji.SpacePanel] Failed to save how a space's child spaces are sorted", e);
+                    setChosenSortChildSpacesBy(undefined);
+                },
+            );
+        };
+
+        sortSection = (
+            <IconizedContextMenuOptionList first className="mx_SpacePanel_contextMenu_sort">
+                <fieldset data-testid="sort-child-spaces">
+                    <legend className="mx_SpacePanel_contextMenu_separatorLabel">{_t("room_list|sort_by")}</legend>
+                    <StyledMenuItemRadio
+                        onClose={onFinished}
+                        onChange={() => onSortChange(SortChildSpacesBy.DateAdded)}
+                        checked={!sortsByName}
+                        name="mx_SpaceContextMenu_sortChildSpacesBy"
+                    >
+                        {_t("verji|sort_child_spaces|date_added")}
+                    </StyledMenuItemRadio>
+                    <StyledMenuItemRadio
+                        onClose={onFinished}
+                        onChange={() => onSortChange(SortChildSpacesBy.Name)}
+                        checked={sortsByName}
+                        name="mx_SpaceContextMenu_sortChildSpacesBy"
+                    >
+                        {_t("room_list|sort_by_alphabet")}
+                    </StyledMenuItemRadio>
+                </fieldset>
+            </IconizedContextMenuOptionList>
+        );
+    }
+    // VERJI END
+
     return (
         <IconizedContextMenu {...props} onFinished={onFinished} className="mx_SpacePanel_contextMenu" compact>
             {!hideHeader && <div className="mx_SpacePanel_contextMenu_header">{space.name}</div>}
-            <IconizedContextMenuOptionList first>
+            {sortSection}
+            <IconizedContextMenuOptionList first={!sortSection}>
                 <IconizedContextMenuOption
                     iconClassName="mx_SpacePanel_iconHome"
                     label={_t("space|context_menu|home")}
