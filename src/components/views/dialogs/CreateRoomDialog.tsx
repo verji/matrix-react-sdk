@@ -102,12 +102,9 @@ export default class CreateRoomDialog extends React.Component<IProps, IState> {
         this.askToJoinEnabled = SettingsStore.getValue("feature_ask_to_join");
         this.supportsRestricted = !!this.props.parentSpace;
 
-        let joinRule = JoinRule.Invite;
-        if (this.props.defaultPublic) {
-            joinRule = JoinRule.Public;
-        } else if (this.supportsRestricted) {
-            joinRule = JoinRule.Restricted;
-        }
+        // Verji: a new room is invite-only, also inside a space or a public one: an invitation is the only way
+        // anyone gets into a room (verji/verji-src#2833). createRoom holds every room to it.
+        const joinRule = JoinRule.Invite;
 
         const cli = MatrixClientPeg.safeGet();
         this.state = {

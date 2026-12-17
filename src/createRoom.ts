@@ -107,6 +107,11 @@ export default async function createRoom(client: MatrixClient, opts: IOpts): Pro
     if (opts.spinner === undefined) opts.spinner = true;
     if (opts.guestAccess === undefined) opts.guestAccess = true;
     if (opts.encryption === undefined) opts.encryption = false;
+    // Verji: every room is created invite-only, whatever was asked for: an invitation is the only way anyone gets into
+    // a room (verji/verji-src#2833). Written as the room's join rule, so it holds whatever the preset is, and neither a
+    // restricted room nor a knock room is made. Typed as any JoinRule, so upstream's knock and restricted branches below
+    // still compile; they no longer run.
+    opts.joinRule = JoinRule.Invite as JoinRule;
 
     if (client.isGuest()) {
         dis.dispatch({ action: "require_registration" });

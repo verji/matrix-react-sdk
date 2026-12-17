@@ -15,18 +15,25 @@ limitations under the License.
 */
 
 import { mocked, Mocked } from "jest-mock";
-import { MatrixClient, Device, Preset, RoomType } from "matrix-js-sdk/src/matrix";
+import { MatrixClient, Device, EventType, JoinRule, Preset, RoomType, Visibility } from "matrix-js-sdk/src/matrix";
 import { CryptoApi } from "matrix-js-sdk/src/crypto-api";
 // eslint-disable-next-line no-restricted-imports
 import { MatrixRTCSession } from "matrix-js-sdk/src/matrixrtc/MatrixRTCSession";
 
-import { stubClient, setupAsyncStoreWithClient, mockPlatformPeg, getMockClientWithEventEmitter } from "./test-utils";
+import {
+    stubClient,
+    setupAsyncStoreWithClient,
+    mockPlatformPeg,
+    getMockClientWithEventEmitter,
+    mkStubRoom,
+} from "./test-utils";
 import { MatrixClientPeg } from "../src/MatrixClientPeg";
 import WidgetStore from "../src/stores/WidgetStore";
 import WidgetUtils from "../src/utils/WidgetUtils";
 import { JitsiCall, ElementCall } from "../src/models/Call";
 import createRoom, { checkUserIsAllowedToChangeEncryption, canEncryptToAllUsers } from "../src/createRoom";
 import SettingsStore from "../src/settings/SettingsStore";
+import SpaceStore from "../src/stores/spaces/SpaceStore";
 
 describe("createRoom", () => {
     mockPlatformPeg();
@@ -156,6 +163,51 @@ describe("createRoom", () => {
                 invite: expect.any(Array),
             }),
         );
+    });
+
+    // Verji: an invitation is the only way anyone gets into a room (verji/verji-src#2833).
+    describe("every room is invite-only", () => {
+        const createdWith = () => client.createRoom.mock.calls[0][0];
+        const joinRules = () =>
+            createdWith()
+                .initial_state!.filter((event) => event.type === EventType.RoomJoinRules)
+                .map((event) => event.content);
+
+        it.each([JoinRule.Restricted, JoinRule.Knock, JoinRule.Public, JoinRule.Invite, undefined])(
+            "inside a space, when %s is asked for",
+            async (joinRule) => {
+                const parentSpace = mkStubRoom("!space:example.org", "Space", client);
+                jest.spyOn(SpaceStore.instance, "addRoomToSpace").mockResolvedValue({ event_id: "$child" });
+
+                await createRoom(client, { parentSpace, joinRule, spinner: false });
+
+                expect(joinRules()).toEqual([{ join_rule: JoinRule.Invite }]);
+                expect(createdWith().room_version).toBeUndefined();
+                expect(SpaceStore.instance.addRoomToSpace).toHaveBeenCalledWith(
+                    parentSpace,
+                    "!1:example.org",
+                    expect.any(Array),
+                    undefined,
+                );
+            },
+        );
+
+        it("with the public preset", async () => {
+            await createRoom(client, {
+                createOpts: { preset: Preset.PublicChat, visibility: Visibility.Public },
+                joinRule: JoinRule.Public,
+                spinner: false,
+            });
+
+            expect(joinRules()).toEqual([{ join_rule: JoinRule.Invite }]);
+        });
+
+        it("when a knock room is asked for, with no space", async () => {
+            await createRoom(client, { joinRule: JoinRule.Knock, spinner: false });
+
+            expect(joinRules()).toEqual([{ join_rule: JoinRule.Invite }]);
+            expect(createdWith().room_version).toBeUndefined();
+        });
     });
 });
 
