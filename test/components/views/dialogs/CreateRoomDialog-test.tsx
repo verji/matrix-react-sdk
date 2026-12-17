@@ -19,7 +19,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { JoinRule, MatrixError, Preset, Visibility } from "matrix-js-sdk/src/matrix";
 
 import CreateRoomDialog from "../../../../src/components/views/dialogs/CreateRoomDialog";
-import { flushPromises, getMockClientWithEventEmitter, mockClientMethodsUser } from "../../../test-utils";
+import { flushPromises, getMockClientWithEventEmitter, mkStubRoom, mockClientMethodsUser } from "../../../test-utils";
 import SettingsStore from "../../../../src/settings/SettingsStore";
 import { UIFeature } from "../../../../src/settings/UIFeature";
 
@@ -51,6 +51,30 @@ describe("<CreateRoomDialog />", () => {
         await flushPromises();
 
         expect(screen.getByText("Create a private room")).toBeInTheDocument();
+    });
+
+    // Verji: a new room is invite-only, also inside a space (verji/verji-src#2833).
+    it("should create an invite-only room inside a space, not one its members may join", async () => {
+        const onFinished = jest.fn();
+        const parentSpace = mkStubRoom("!space:server.org", "The Space", mockClient);
+        getComponent({ onFinished, parentSpace });
+        await flushPromises();
+
+        expect(screen.getByText(/^Only people invited will be able to find and join this room/)).toBeInTheDocument();
+        // The space's name is its own element, so the label's own text is "Everyone in  will be able to find and join...".
+        expect(screen.queryByText(/Everyone in/)).not.toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Test Room Name" } });
+        fireEvent.click(screen.getByText("Create room"));
+        await flushPromises();
+
+        expect(onFinished).toHaveBeenCalledWith(true, {
+            createOpts: { name: "Test Room Name" },
+            encryption: true,
+            parentSpace,
+            roomType: undefined,
+        });
+        expect(onFinished.mock.calls[0][1].joinRule).toBeUndefined();
     });
 
     it("should use defaultName from props", async () => {
@@ -336,18 +360,14 @@ describe("<CreateRoomDialog />", () => {
     });
 
     describe("for a public room", () => {
-        it("should set join rule to public defaultPublic is truthy", async () => {
+        // Verji: a new room is invite-only, also when made from a public room or space (verji/verji-src#2833).
+        it("should default to a private room when defaultPublic is truthy", async () => {
             const onFinished = jest.fn();
             getComponent({ defaultPublic: true, onFinished });
             await flushPromises();
 
-            expect(screen.getByText("Create a public room")).toBeInTheDocument();
-
-            // e2e section is not rendered
-            expect(screen.queryByText("Enable end-to-end encryption")).not.toBeInTheDocument();
-
-            const roomName = "Test Room Name";
-            fireEvent.change(screen.getByLabelText("Name"), { target: { value: roomName } });
+            expect(screen.getByText("Create a private room")).toBeInTheDocument();
+            expect(screen.getByText("Enable end-to-end encryption")).toBeInTheDocument();
         });
 
         it("should not create a public room without an alias", async () => {
@@ -378,8 +398,12 @@ describe("<CreateRoomDialog />", () => {
 
         it("should create a public room", async () => {
             const onFinished = jest.fn();
-            getComponent({ onFinished, defaultPublic: true });
+            getComponent({ onFinished });
             await flushPromises();
+
+            // set to public
+            fireEvent.click(screen.getByLabelText("Room visibility"));
+            fireEvent.click(screen.getByText("Public room"));
 
             // set name
             const roomName = "Test Room Name";
