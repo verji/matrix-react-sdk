@@ -29,16 +29,21 @@ const collator = new Intl.Collator("nb");
  * The Unicode combining grapheme joiner. Collation ignores it, except that it keeps the letters on
  * either side from being read as one.
  */
-const COMBINING_GRAPHEME_JOINER = "͏";
+const COMBINING_GRAPHEME_JOINER = "\u034F";
 
 /**
  * The Norwegian alphabet also reads "aa" as "å", the old spelling that phone books still sort by: it
  * would put "Aasen", "Aaron" and "AAA Regnskap" after Z. A user reads a list by the letters they see,
- * so two a's stay two a's. A missing name is read as text, as `Intl.Collator.compare` reads it, so it
- * sorts as it did before rather than throwing.
+ * so two a's stay two a's. The collator also reads an "a" followed by an accented a ("Paál") as "å"
+ * plus an accent, so the name is decomposed first, which puts the accent after its "a" where the
+ * joiner can reach the pair; the collator decomposes anyway, so nothing else changes. A missing name
+ * is read as text, as `Intl.Collator.compare` reads it, so it sorts as it did before rather than
+ * throwing.
  */
 function keepAaApart(name: string): string {
-    return String(name).replace(/a(?=a)/gi, `$&${COMBINING_GRAPHEME_JOINER}`);
+    return String(name)
+        .normalize("NFD")
+        .replace(/a(?=a)/gi, `$&${COMBINING_GRAPHEME_JOINER}`);
 }
 
 /** Compares two names A-Z by the Norwegian alphabet, for sorting. */

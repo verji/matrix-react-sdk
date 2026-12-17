@@ -57,6 +57,22 @@ describe("compareNames", () => {
         expect(compareNames("Aasen", "Aasen")).toBe(0);
     });
 
+    it("keeps an a and an accented a apart too, and reads a name the same however its accents are encoded", () => {
+        const paalComposed = "Paál László";
+        const paalDecomposed = "Paa\u0301l László";
+        const aasaneDecomposed = "A\u030Asane";
+        expect(["Påsen", "Zebra", aasaneDecomposed, "Pz", "Pabst", paalComposed].sort(compareNames)).toEqual([
+            paalComposed,
+            "Pabst",
+            "Pz",
+            "Påsen",
+            "Zebra",
+            aasaneDecomposed,
+        ]);
+        expect(compareNames(paalComposed, paalDecomposed)).toBe(0);
+        expect(compareNames("Åsane", aasaneDecomposed)).toBe(0);
+    });
+
     it("reads a missing name as text, as the collator does, rather than throwing", () => {
         const missing = undefined as unknown as string;
         expect(compareNames(missing, "undefined")).toBe(0);
