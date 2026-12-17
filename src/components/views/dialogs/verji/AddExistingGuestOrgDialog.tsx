@@ -29,6 +29,7 @@ import Spinner from "../../elements/Spinner";
 import SpaceStore from "../../../../stores/spaces/SpaceStore";
 import { VerjiPermissionsStore } from "../../../../stores/verji/VerjiPermissionsStore";
 import { resolveVerjiSpaceContext } from "../../../../stores/verji/VerjiSpaceContext";
+import { compareNames } from "../../../../utils/verji/compareNames";
 import {
     assignDefaultOrgUnitCategory,
     currentSignedInUser,
@@ -118,7 +119,7 @@ const AddExistingGuestOrgDialog: React.FC<IProps> = ({ client, tenantId, tenantN
         try {
             const list = await getOrgUnitsWithoutCategory(client, tenantId, VerjiPermissionsStore.instance);
             if (!mounted.current) return;
-            setOrgUnits([...list].sort((a, b) => a.name.localeCompare(b.name)));
+            setOrgUnits([...list].sort((a, b) => compareNames(a.name, b.name)));
         } catch (e) {
             const forbidden = isForbidden(e);
             if (forbidden) logger.warn("[Verji.OrgUnitRooms] The Organization API refused the user", describeError(e));

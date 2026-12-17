@@ -23,6 +23,7 @@ import { mocked } from "jest-mock";
 
 import type { OrgUnit } from "@verji/verji-api-sdk";
 import { mkEvent, mockStateEventImplementation, stubClient } from "../../../../test-utils";
+import { setEnglishAsDefaultLocale } from "../../../../test-utils/verji/englishDefaultLocale";
 import AddExistingGuestOrgDialog, {
     showAddExistingGuestOrgDialog,
 } from "../../../../../src/components/views/dialogs/verji/AddExistingGuestOrgDialog";
@@ -159,6 +160,29 @@ describe("<AddExistingGuestOrgDialog />", () => {
         // Which ones the user may bring in is read from their access context.
         expect(getOrgUnitsWithoutCategory).toHaveBeenCalledWith(client, TENANT, VerjiPermissionsStore.instance);
         expect(rows.map((r) => r.textContent)).toEqual(["Kari ASAdd", "Ola ASAdd"]);
+    });
+
+    it("lists them by the Norwegian alphabet, Æ, Ø and Å after Z, even where the browser's language is English", async () => {
+        mocked(getOrgUnitsWithoutCategory).mockResolvedValue([
+            { id: "org-aa", name: "Åsane AS", orgUnitCategoryId: null },
+            { id: "org-z", name: "Zebra AS", orgUnitCategoryId: null },
+            { id: "org-oe", name: "Ørsta AS", orgUnitCategoryId: null },
+            { id: "org-b", name: "Bergen AS", orgUnitCategoryId: null },
+        ]);
+        const restoreLocale = setEnglishAsDefaultLocale();
+        try {
+            renderDialog();
+
+            const rows = await screen.findAllByTestId(/^verji-guest-org-org-/);
+            expect(rows.map((r) => r.textContent)).toEqual([
+                "Bergen ASAdd",
+                "Zebra ASAdd",
+                "Ørsta ASAdd",
+                "Åsane ASAdd",
+            ]);
+        } finally {
+            restoreLocale();
+        }
     });
 
     it("brings the chosen one in, waits for its space, then offers to add its rooms", async () => {

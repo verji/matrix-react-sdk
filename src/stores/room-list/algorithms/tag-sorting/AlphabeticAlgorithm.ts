@@ -15,18 +15,21 @@ limitations under the License.
 */
 
 import { Room } from "matrix-js-sdk/src/matrix";
-import { compare } from "matrix-js-sdk/src/utils";
 
 import { TagID } from "../../models";
 import { IAlgorithm } from "./IAlgorithm";
+import { compareNames } from "../../../../utils/verji/compareNames";
 
 /**
- * Sorts rooms according to the browser's determination of alphabetic.
+ * Sorts rooms by name, A-Z.
+ *
+ * VERJI: by the Norwegian alphabet, so Æ, Ø and Å come after Z whatever the browser's language
+ * (verji/verji-src#2837). Upstream used matrix-js-sdk's `compare`, which follows the browser.
  */
 export class AlphabeticAlgorithm implements IAlgorithm {
     public sortRooms(rooms: Room[], tagId: TagID): Room[] {
         return rooms.sort((a, b) => {
-            return compare(a.name, b.name);
+            return compareNames(a.name, b.name);
         });
     }
 }
