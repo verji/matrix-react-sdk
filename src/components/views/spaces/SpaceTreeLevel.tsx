@@ -48,6 +48,9 @@ import SpaceContextMenu from "../context_menus/SpaceContextMenu";
 import { useRovingTabIndex } from "../../../accessibility/RovingTabIndex";
 import { KeyBindingAction } from "../../../accessibility/KeyboardShortcuts";
 import { arrayHasDiff } from "../../../utils/arrays";
+import SettingsStore from "../../../settings/SettingsStore";
+import { SortChildSpacesBy } from "../../../settings/enums/SortChildSpacesBy";
+import { compareNames } from "../../../utils/verji/compareNames";
 
 type ButtonProps<T extends keyof JSX.IntrinsicElements> = Omit<
     ComponentProps<typeof AccessibleButton<T>>,
@@ -219,6 +222,8 @@ export class SpaceItem extends React.PureComponent<IItemProps, IItemState> {
     public static contextType = MatrixClientContext;
 
     private buttonRef = createRef<HTMLDivElement>();
+    // VERJI: watches the user's choice of how this space's child spaces are sorted (verji/verji-src#2838)
+    private readonly sortChildSpacesByWatcherRef: string;
 
     public constructor(props: IItemProps) {
         super(props);
@@ -242,6 +247,14 @@ export class SpaceItem extends React.PureComponent<IItemProps, IItemState> {
 
         SpaceStore.instance.on(this.props.space.roomId, this.onSpaceUpdate);
         this.props.space.on(RoomEvent.Name, this.onRoomNameChange);
+        // VERJI: the child spaces are sorted again when the user changes how, and, while A-Z, when one is renamed
+        // (verji/verji-src#2838). The client re-emits every room's name changes.
+        this.sortChildSpacesByWatcherRef = SettingsStore.watchSetting(
+            "Spaces.sortChildSpacesBy",
+            this.props.space.roomId,
+            this.onSpaceUpdate,
+        );
+        this.props.space.client.on(RoomEvent.Name, this.onChildSpaceNameChange);
     }
 
     // VERJI: a room opened from elsewhere can switch to a space nested below a collapsed one, which would leave
@@ -259,6 +272,8 @@ export class SpaceItem extends React.PureComponent<IItemProps, IItemState> {
     public componentWillUnmount(): void {
         SpaceStore.instance.off(this.props.space.roomId, this.onSpaceUpdate);
         this.props.space.off(RoomEvent.Name, this.onRoomNameChange);
+        SettingsStore.unwatchSetting(this.sortChildSpacesByWatcherRef); // VERJI: verji/verji-src#2838
+        this.props.space.client.off(RoomEvent.Name, this.onChildSpaceNameChange); // VERJI: verji/verji-src#2838
     }
 
     private onSpaceUpdate = (): void => {
@@ -273,10 +288,23 @@ export class SpaceItem extends React.PureComponent<IItemProps, IItemState> {
         });
     };
 
+    // VERJI: verji/verji-src#2838. The client passes on every room's renames, so the cheap check comes first.
+    private onChildSpaceNameChange = (room: Room): void => {
+        if (this.state.childSpaces.includes(room) && this.sortsChildSpacesByName) this.onSpaceUpdate();
+    };
+
+    // VERJI: verji/verji-src#2838
+    private get sortsChildSpacesByName(): boolean {
+        return SettingsStore.getValue("Spaces.sortChildSpacesBy", this.props.space.roomId) === SortChildSpacesBy.Name;
+    }
+
     private get childSpaces(): Room[] {
-        return SpaceStore.instance
+        const childSpaces = SpaceStore.instance
             .getChildSpaces(this.props.space.roomId)
             .filter((s) => !this.props.parents?.has(s.roomId));
+        // VERJI: A-Z when the user chose it for this space, otherwise as SpaceStore orders them (verji/verji-src#2838)
+        if (this.sortsChildSpacesByName) childSpaces.sort((a, b) => compareNames(a.name, b.name));
+        return childSpaces;
     }
 
     private get isCollapsed(): boolean {

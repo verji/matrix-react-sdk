@@ -48,6 +48,7 @@ import { WatchManager } from "./WatchManager";
 import { CustomTheme } from "../theme";
 import SettingsStore from "./SettingsStore";
 import AnalyticsController from "./controllers/AnalyticsController";
+import { SortChildSpacesBy } from "./enums/SortChildSpacesBy";
 
 export const defaultWatchManager = new WatchManager();
 
@@ -1096,6 +1097,11 @@ export const SETTINGS: { [setting: string]: ISetting } = {
     "Spaces.showPeopleInSpace": {
         supportedLevels: [SettingLevel.ROOM_ACCOUNT],
         default: true,
+    },
+    // VERJI: how the space panel lists this space's child spaces (verji/verji-src#2838)
+    "Spaces.sortChildSpacesBy": {
+        supportedLevels: [SettingLevel.ROOM_ACCOUNT],
+        default: SortChildSpacesBy.DateAdded,
     },
     "developerMode": {
         displayName: _td("devtools|developer_mode"),
