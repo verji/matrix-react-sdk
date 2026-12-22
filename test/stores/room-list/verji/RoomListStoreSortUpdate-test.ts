@@ -21,7 +21,7 @@ import defaultDispatcher from "../../../../src/dispatcher/dispatcher";
 import { NotificationLevel } from "../../../../src/stores/notifications/NotificationLevel";
 import { RoomNotificationStateStore } from "../../../../src/stores/notifications/RoomNotificationStateStore";
 import { ListAlgorithm, SortAlgorithm } from "../../../../src/stores/room-list/algorithms/models";
-import { DefaultTagID } from "../../../../src/stores/room-list/models";
+import { DefaultTagID, RoomUpdateCause } from "../../../../src/stores/room-list/models";
 import { LISTS_UPDATE_EVENT, RoomListStoreClass } from "../../../../src/stores/room-list/RoomListStore";
 import SpaceStore from "../../../../src/stores/spaces/SpaceStore";
 import DMRoomMap from "../../../../src/utils/DMRoomMap";
@@ -36,32 +36,58 @@ describe("RoomListStore, when the user changes how a room list is ordered", () =
     let charlie: Room;
     let alpha: Room;
     let bravo: Room;
+    let xray: Room;
+    let yankee: Room;
+    let whiskey: Room;
     let store: RoomListStoreClass;
     /** The order of the Rooms list each time the store said its lists changed, as a list drawing itself reads it. */
     let ordersAnnounced: string[][];
 
-    const namesInRoomsList = (): string[] => store.orderedLists[DefaultTagID.Untagged].map((room) => room.name);
+    const namesIn = (tagId: string): string[] => store.orderedLists[tagId].map((room) => room.name);
+    const namesInRoomsList = (): string[] => namesIn(DefaultTagID.Untagged);
+    const namesInFavourites = (): string[] => namesIn(DefaultTagID.Favourite);
     const onListsUpdate = (): void => {
         ordersAnnounced.push(namesInRoomsList());
     };
 
-    /** A room the user has joined, whose last message came at the given time. */
-    const mkRoom = (name: string, lastMessageAt: number): Room => {
+    const messageArrives = (room: Room, at: number): void => {
+        room.addLiveEvents([
+            mkMessage({ room: room.roomId, user: "@other:example.com", msg: "Hello", ts: at, event: true }),
+        ]);
+    };
+
+    /** A room the user has joined, whose last message came at the given time; a favourite when asked. */
+    const mkRoom = (name: string, lastMessageAt: number, favourite = false): Room => {
         const room = new Room(`!${name}:example.com`, client, userId, {
             pendingEventOrdering: PendingEventOrdering.Detached,
         });
         room.updateMyMembership(KnownMembership.Join);
         room.name = name;
-        room.addLiveEvents([
-            mkMessage({ room: room.roomId, user: "@other:example.com", msg: "Hello", ts: lastMessageAt, event: true }),
-        ]);
+        if (favourite) room.tags = { [DefaultTagID.Favourite]: {} };
+        messageArrives(room, lastMessageAt);
         return room;
+    };
+
+    /** Announces an update that is waiting, as the store does at the end of whatever it handles. */
+    const announceWhatIsWaiting = (): void => {
+        // @ts-ignore the store's trigger is private
+        store.updateFn.trigger();
     };
 
     /** What viewing a room does to the store: the room keeps its place in its list while it is open. */
     const openRoom = (room: Room): void => {
         // @ts-ignore the store's algorithm is private
         store.algorithm.setStickyRoom(room);
+        announceWhatIsWaiting();
+        ordersAnnounced = [];
+    };
+
+    /** A message arrives in the open room, which would put it first by activity; it keeps its place while open. */
+    const messageArrivesInTheOpenRoom = (room: Room): void => {
+        messageArrives(room, 9000);
+        // @ts-ignore the store's algorithm is private
+        store.algorithm.handleRoomUpdate(room, RoomUpdateCause.Timeline);
+        announceWhatIsWaiting();
         ordersAnnounced = [];
     };
     // @ts-ignore the store's algorithm is private
@@ -77,11 +103,15 @@ describe("RoomListStore, when the user changes how a room list is ordered", () =
         client = stubClient();
         DMRoomMap.makeShared(client);
 
-        // By activity, the latest first: Charlie, Alpha, Bravo. The client gives them in another order.
+        // By activity, the latest first: Charlie, Alpha, Bravo in the Rooms list and Xray, Yankee, Whiskey in
+        // Favourites. The client gives them in another order.
         charlie = mkRoom("Charlie", 3000);
         alpha = mkRoom("Alpha", 2000);
         bravo = mkRoom("Bravo", 1000);
-        client.getVisibleRooms = jest.fn().mockReturnValue([bravo, charlie, alpha]);
+        xray = mkRoom("Xray", 3500, true);
+        yankee = mkRoom("Yankee", 2500, true);
+        whiskey = mkRoom("Whiskey", 1500, true);
+        client.getVisibleRooms = jest.fn().mockReturnValue([bravo, whiskey, charlie, yankee, alpha, xray]);
         // The store's space filter lets all three through, as when they are in the selected space.
         jest.spyOn(SpaceStore.instance, "isRoomListedInSpace").mockReturnValue(true);
 
@@ -106,6 +136,7 @@ describe("RoomListStore, when the user changes how a room list is ordered", () =
         expect(store.getTagSorting(DefaultTagID.Untagged)).toBe(SortAlgorithm.Recent);
         expect(store.getListOrder(DefaultTagID.Untagged)).toBe(ListAlgorithm.Natural);
         expect(namesInRoomsList()).toEqual(["Charlie", "Alpha", "Bravo"]);
+        expect(namesInFavourites()).toEqual(["Xray", "Yankee", "Whiskey"]);
         expect(theOpenRoom()).toBeNull();
     });
 
@@ -149,8 +180,7 @@ describe("RoomListStore, when the user changes how a room list is ordered", () =
         it("leaves no update waiting when the store does not know the list", () => {
             expect(() => store.setTagSorting("no.such.list", SortAlgorithm.Alphabetic)).toThrow();
 
-            // @ts-ignore the store's trigger is private; it announces only an update that is waiting
-            store.updateFn.trigger();
+            announceWhatIsWaiting();
             expect(ordersAnnounced).toEqual([]);
         });
     });
@@ -190,12 +220,50 @@ describe("RoomListStore, when the user changes how a room list is ordered", () =
         });
     });
 
-    it("keeps the open room open when the store does not know the list", () => {
-        openRoom(charlie);
+    describe("with a room of another list open, where a message has arrived since", () => {
+        beforeEach(() => {
+            openRoom(yankee);
+            messageArrivesInTheOpenRoom(yankee);
+            expect(namesInFavourites()).toEqual(["Xray", "Yankee", "Whiskey"]);
+        });
+
+        it("sorts the list A-Z and leaves the open room where it is in its own list", () => {
+            store.setTagSorting(DefaultTagID.Untagged, SortAlgorithm.Alphabetic);
+
+            expect(ordersAnnounced).toEqual([["Alpha", "Bravo", "Charlie"]]);
+            expect(namesInFavourites()).toEqual(["Xray", "Yankee", "Whiskey"]);
+            expect(theOpenRoom()).toBe(yankee);
+        });
+
+        it("puts unread rooms first in the list and leaves the open room where it is in its own list", () => {
+            hasUnreadMessages(bravo);
+
+            store.setListOrder(DefaultTagID.Untagged, ListAlgorithm.Importance);
+
+            expect(ordersAnnounced).toEqual([["Bravo", "Charlie", "Alpha"]]);
+            expect(namesInFavourites()).toEqual(["Xray", "Yankee", "Whiskey"]);
+            expect(theOpenRoom()).toBe(yankee);
+        });
+
+        it("moves the open room to its place when its own list is sorted", () => {
+            store.setTagSorting(DefaultTagID.Favourite, SortAlgorithm.Alphabetic);
+
+            expect(namesInFavourites()).toEqual(["Whiskey", "Xray", "Yankee"]);
+            expect(namesInRoomsList()).toEqual(["Charlie", "Alpha", "Bravo"]);
+            expect(theOpenRoom()).toBe(yankee);
+        });
+    });
+
+    it("changes nothing and leaves no update waiting when the store does not know the list, with a room open", () => {
+        openRoom(alpha);
+        messageArrivesInTheOpenRoom(alpha);
+        expect(namesInRoomsList()).toEqual(["Charlie", "Alpha", "Bravo"]);
 
         expect(() => store.setTagSorting("no.such.list", SortAlgorithm.Alphabetic)).toThrow();
 
-        expect(theOpenRoom()).toBe(charlie);
+        expect(theOpenRoom()).toBe(alpha);
         expect(namesInRoomsList()).toEqual(["Charlie", "Alpha", "Bravo"]);
+        announceWhatIsWaiting();
+        expect(ordersAnnounced).toEqual([]);
     });
 });
