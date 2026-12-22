@@ -411,10 +411,29 @@ export class RoomListStoreClass extends AsyncStoreWithClient<IState> implements 
     }
 
     public setTagSorting(tagId: TagID, sort: SortAlgorithm): void {
-        this.setAndPersistTagSorting(tagId, sort);
-        // VERJI: a change of sort always changes the lists, so always say so (verji/verji-src#2915). The algorithm
-        // marks an update only while a room is open (it has a sticky room to put back in place). With none open, as
-        // on a space's own page, nothing was marked, the trigger did nothing and the list kept its old order.
+        this.changeOrderAndAnnounce(() => this.setAndPersistTagSorting(tagId, sort)); // VERJI: verji/verji-src#2915
+    }
+
+    /**
+     * VERJI: applies a change of how a list is ordered, made by the user, so that the list shows it at once
+     * (verji/verji-src#2915). Upstream applied the change and triggered an update, which left out two things:
+     *
+     * - The open room keeps its place in its list (it is "sticky", so it does not jump while it is read), and the
+     *   algorithm sorted the other rooms around it. With the first of three rooms open, choosing A-Z changed
+     *   nothing. So the open room is let go for the change and put back after it, at its place in the new order,
+     *   as when the space filter changes (recalculatePrefiltering).
+     * - The trigger fires only when an update was marked, and the algorithm marks one only while a room is open.
+     *   With none open, as on a space's own page, the lists were never said to have changed and kept their old
+     *   order on screen. So the update is marked here.
+     */
+    private changeOrderAndAnnounce(change: () => void): void {
+        const openRoom = this.algorithm.stickyRoom;
+        if (openRoom) this.algorithm.setStickyRoom(null);
+        try {
+            change();
+        } finally {
+            if (openRoom) this.algorithm.setStickyRoom(openRoom);
+        }
         this.updateFn.mark();
         this.updateFn.trigger();
     }
@@ -454,9 +473,7 @@ export class RoomListStoreClass extends AsyncStoreWithClient<IState> implements 
     }
 
     public setListOrder(tagId: TagID, order: ListAlgorithm): void {
-        this.setAndPersistListOrder(tagId, order);
-        this.updateFn.mark(); // VERJI: as in setTagSorting (verji/verji-src#2915)
-        this.updateFn.trigger();
+        this.changeOrderAndAnnounce(() => this.setAndPersistListOrder(tagId, order)); // VERJI: verji/verji-src#2915
     }
 
     private setAndPersistListOrder(tagId: TagID, order: ListAlgorithm): void {
