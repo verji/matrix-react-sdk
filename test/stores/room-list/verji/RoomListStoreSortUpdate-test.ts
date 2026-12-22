@@ -254,6 +254,22 @@ describe("RoomListStore, when the user changes how a room list is ordered", () =
         });
     });
 
+    it("moves an open room that the Rooms list draws because no list is for its tag", () => {
+        // Another client can give a room a tag that no list is for. The room is then drawn in the Rooms list.
+        const delta = mkRoom("Delta", 4000);
+        delta.tags = { "u.work": {} };
+        client.getVisibleRooms = jest.fn().mockReturnValue([bravo, whiskey, charlie, yankee, alpha, xray, delta]);
+        store.regenerateAllLists({ trigger: true });
+        expect(store.getTagsForRoom(delta)).toEqual(["u.work"]);
+        expect(namesInRoomsList()).toEqual(["Delta", "Charlie", "Alpha", "Bravo"]);
+        openRoom(delta);
+
+        store.setTagSorting(DefaultTagID.Untagged, SortAlgorithm.Alphabetic);
+
+        expect(ordersAnnounced).toEqual([["Alpha", "Bravo", "Charlie", "Delta"]]);
+        expect(theOpenRoom()).toBe(delta);
+    });
+
     it("changes nothing and leaves no update waiting when the store does not know the list, with a room open", () => {
         openRoom(alpha);
         messageArrivesInTheOpenRoom(alpha);
